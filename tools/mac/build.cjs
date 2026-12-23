@@ -59,6 +59,7 @@ function media(target) {
   }
   const executable=path.join(target,'ffmpeg');
   combine(archives,executable);
+  run('codesign',['--force','--sign','-','--timestamp=none',executable]);
   const details=read(executable,['-version']);
   const notices=[
     '仙尊管理器 · Mac 通用版 · FFmpeg', '',

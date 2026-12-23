@@ -1,13 +1,28 @@
 name: 制作并验证 Mac 通用安装包
 on:
   workflow_dispatch:
+    inputs:
+      mac:
+        description: Apple 芯片构建环境
+        type: choice
+        default: macos-26
+        options:
+          - macos-26
+          - macos-15
+      intel:
+        description: Intel 芯片验收环境
+        type: choice
+        default: macos-15-intel
+        options:
+          - macos-15-intel
+          - macos-26-intel
 
 permissions:
   contents: read
 
 jobs:
   package:
-    runs-on: macos-15
+    runs-on: ${{ inputs.mac }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -31,7 +46,7 @@ jobs:
           retention-days: 3
   intel:
     needs: package
-    runs-on: macos-15-intel
+    runs-on: ${{ inputs.intel }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
