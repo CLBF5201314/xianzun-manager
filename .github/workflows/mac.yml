@@ -20,14 +20,25 @@ on:
         options:
           - macos-15-intel
           - macos-26-intel
+      verify_run:
+        description: 仅复验已有安装包时，填写本仓库的原构建运行编号
+        type: string
+        required: false
+      verify_sha256:
+        description: 仅复验时，填写原构建日志中 DMG 的 SHA-256
+        type: string
+        required: false
 
 permissions:
   contents: read
 
 jobs:
   package:
+    if: ${{ inputs.verify_run == '' && inputs.verify_sha256 == '' }}
     runs-on: ${{ inputs.intel_first && inputs.intel || inputs.mac }}
     timeout-minutes: 30
+    outputs:
+      digest: ${{ steps.dmg.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -41,6 +52,8 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - run: npm run test:mac
       - run: node tools/mac/verify.cjs
+      - id: dmg
+        run: echo "digest=$(shasum -a 256 release/XianzunManager-Mac.dmg | cut -d ' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: Mac-universal
@@ -50,9 +63,21 @@ jobs:
           retention-days: 3
   verify-other-chip:
     needs: package
+    if: ${{ !cancelled() && (needs.package.result == 'success' || needs.package.result == 'skipped') }}
+    permissions:
+      contents: read
+      actions: read
     runs-on: ${{ inputs.intel_first && inputs.mac || inputs.intel }}
     timeout-minutes: 15
+    env:
+      SOURCE_RUN: ${{ inputs.verify_run || github.run_id }}
+      EXPECTED_DIGEST: ${{ needs.package.outputs.digest || inputs.verify_sha256 }}
+      EXPECTED_ARCH: ${{ inputs.intel_first && 'arm64' || 'x64' }}
     steps:
+      - name: 核对构建编号与校验值
+        run: |
+          [[ "$SOURCE_RUN" =~ ^[0-9]+$ ]]
+          [[ "$EXPECTED_DIGEST" =~ ^[0-9a-f]{64}$ ]]
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -63,4 +88,10 @@ jobs:
         with:
           name: Mac-universal
           path: release
+          github-token: ${{ github.token }}
+          run-id: ${{ env.SOURCE_RUN }}
+      - name: 确认两台 Mac 验证的是同一份安装包
+        run: |
+          [[ "$(node -p 'process.arch')" == "$EXPECTED_ARCH" ]]
+          echo "$EXPECTED_DIGEST  release/XianzunManager-Mac.dmg" | shasum -a 256 -c -
       - run: node tools/mac/verify.cjs
