@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="268" height="78" viewBox="0 0 268 78" role="img" aria-label="下载 Windows 版">
+  <title>下载 Windows 版 · Windows 10 / 11 · x64</title>
+  <rect x="1" y="1" width="266" height="76" rx="14" fill="#2664dc"/>
+  <g transform="translate(21 25)" fill="none" stroke="white" stroke-linecap="round" stroke-linejoin="round" stroke-width="2.3">
+    <path d="M14 2v15m-6-6 6 6 6-6M3 19v3a3 3 0 0 0 3 3h16a3 3 0 0 0 3-3v-3"/>
+  </g>
+  <g fill="white" font-family="-apple-system,Segoe UI,PingFang SC,Microsoft YaHei,sans-serif">
+    <text x="65" y="34" font-size="19" font-weight="650">下载 Windows 版</text>
+    <text x="65" y="55" font-size="13" opacity=".92">Windows 10 / 11 · x64</text>
+  </g>
+</svg>

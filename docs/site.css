@@ -1,0 +1,76 @@
+:root{--ink:#202036;--muted:#62677e;--faint:#6b7087;--line:#dfe0ee;--paper:#f8f9fe;--card:#fffffff2;--link:#5848c7;--lift:0 18px 45px -24px #48457a32,0 2px 4px #34356904;font:16px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--paper)}
+*{box-sizing:border-box}
+body,h1,h2,p{margin:0}
+body{min-width:280px;min-height:100vh;background:radial-gradient(ellipse 540px 440px at 62% 190px,#fce4fa70,transparent),radial-gradient(ellipse 560px 440px at 36% 260px,#dce6ff9c,transparent)}
+[hidden]{display:none!important}
+.symbols{position:absolute}
+svg{width:1em;height:1em;vertical-align:-.15em;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round;fill:none;stroke-width:1.9}
+a{color:var(--link);text-underline-offset:4px}
+a:focus-visible,summary:focus-visible,button:focus-visible{outline:3px solid #9179f5;outline-offset:5px}
+header,footer,nav,.brand,.download,.recommend,small{display:flex;align-items:center}
+header,footer{max-width:1120px;padding:0 40px;margin:auto;justify-content:space-between}
+header{height:80px}
+header a,footer a,.download{text-decoration:none;color:inherit}
+.brand{gap:10px;font-weight:700;font-size:17px}
+nav{gap:28px;font-size:14px;color:var(--muted)}
+nav a:hover,footer a:hover,nav button:hover{color:var(--link)}
+nav button{font:inherit;cursor:pointer;background:none;color:inherit;border:0;padding:8px 0}
+#share{position:fixed;z-index:2;top:68px;left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 32px);padding:12px 18px;border:1px solid var(--line);border-radius:14px;font-size:14px;background:var(--card);color:var(--ink);box-shadow:var(--lift);overflow-wrap:anywhere}
+#share input{display:block;width:100%;font:inherit;color:inherit;background:var(--paper);border:1px solid var(--line);border-radius:6px;margin:6px 0 0;padding:6px}
+main{max-width:880px;margin:auto;padding:0 30px}
+.intro{text-align:center;margin:30px 0 38px}
+.flower{display:block;margin:0 auto 20px;filter:drop-shadow(0 9px 14px #a45fd42b)}
+h1{font-size:clamp(31px,4.1vw,46px);line-height:1.2;letter-spacing:-.04em;font-weight:750}
+.intro p{color:var(--muted);margin-top:14px;font-size:16px}
+#platforms{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px}
+article{--accent:#2664dc;--tint:#edf4ff;position:relative;padding:30px 32px 24px;border-radius:24px;background:var(--card);border:1px solid var(--line);box-shadow:var(--lift)}
+#mac{--accent:#7047cc;--tint:#f3eeff}
+article.match{border-color:color-mix(in srgb,var(--accent) 46%,var(--line))}
+.device{color:var(--accent);height:46px;display:flex;align-items:center}
+.device svg{width:48px;height:48px;stroke-width:2.25}
+.device .fill{fill:currentColor;stroke:none}
+.recommend{position:absolute;right:26px;top:31px;background:var(--tint);border-radius:50px;color:var(--accent);font-size:12px;font-weight:600;padding:5px 10px;gap:4px}
+.recommend svg{stroke-width:3}
+article h2{font-size:25px;letter-spacing:-.03em;margin:15px 0 2px;line-height:1.4}
+article p{font-size:14px;color:var(--muted)}
+.download{justify-content:center;background:var(--accent);color:#fff;border-radius:12px;gap:9px;height:52px;font-size:16px;font-weight:600;margin:26px 0 14px;transition:filter .16s,transform .16s}
+.download svg{font-size:20px;stroke-width:2}
+.download:hover{filter:brightness(1.09);transform:translateY(-1px)}
+.download:active{transform:none}
+small{justify-content:center;flex-wrap:wrap;gap:5px 10px;font-size:12px;color:var(--faint);font-variant-numeric:tabular-nums}
+small span+span:before{content:"·";margin-right:10px}
+.mobile{font-size:13px;text-align:center;margin-top:20px;color:var(--muted)}
+#install{max-width:730px;margin:60px auto 72px;scroll-margin-top:25px}
+#install h2{font-size:21px;letter-spacing:-.03em;margin-bottom:10px}
+details{border-bottom:1px solid var(--line)}
+summary{display:flex;justify-content:space-between;align-items:center;gap:15px;list-style:none;cursor:pointer;font-size:15px;font-weight:550;padding:17px 2px}
+summary::-webkit-details-marker{display:none}
+summary:after{content:"";width:7px;height:7px;border:solid var(--muted);border-width:0 1.5px 1.5px 0;transform:rotate(45deg);margin-right:6px;flex:none}
+details[open] summary:after{transform:rotate(225deg)}
+details p{max-width:665px;font-size:14px;line-height:1.9;margin:0 2px 15px;color:var(--muted)}
+footer{font-size:13px;color:var(--faint);padding-bottom:28px}
+@media(max-width:690px){
+ header,footer{padding-left:20px;padding-right:20px}
+ header{height:64px}.brand{gap:7px;font-size:15px}.brand img{width:29px;height:29px}
+ nav{gap:16px;font-size:13px}nav a:last-child{display:none}
+ main{max-width:480px;padding:0 20px}
+ .intro{margin:15px 0 25px}.intro p{font-size:14px;margin:10px auto 0;max-width:24em;text-wrap:balance}
+ .flower{width:65px;height:65px;margin-bottom:14px}
+ #platforms{grid-template-columns:1fr;gap:16px}
+ article{padding:21px 22px 17px;border-radius:20px}
+ .device{float:left;margin:1px 13px 0 0;height:32px}
+ .device svg{width:33px;height:33px}
+ article h2{font-size:21px;margin:0 0 10px}article p{font-size:13px;clear:both}
+ .recommend{top:23px;right:19px;font-size:11px;padding:3px 8px}
+ .download{height:48px;margin:17px 0 10px;font-size:15px}small{font-size:11px}
+ #install{margin:38px 0 52px}#install h2{font-size:19px}summary{font-size:14px}
+ footer{font-size:11px}
+}
+@media(max-width:375px){.recommend{position:static;width:fit-content;margin:0 0 8px 45px}.device{margin-bottom:6px}article h2{clear:both}.intro{margin-top:4px}.intro p{font-size:13px}.flower{width:50px;height:50px}article{padding:16px 18px}.download{margin-top:12px}article p{font-size:12px}}
+@media(prefers-color-scheme:dark){
+ :root{--ink:#efeffa;--paper:#15151e;--muted:#babacf;--faint:#a9abc2;--line:#373747;--card:#242430f5;--link:#c6b6ff;--lift:0 14px 35px -26px #0009}
+ body{background:radial-gradient(ellipse 520px 400px at 57% 140px,#6b426438,transparent),radial-gradient(ellipse 560px 440px at 34% 230px,#32478140,transparent)}
+ article{--accent:#376fe2;--tint:#304370}#mac{--accent:#8054d9;--tint:#433465}
+ .device,.recommend{color:#bed5ff}#mac .device,#mac .recommend{color:#dbcaff}
+}
+@media(prefers-reduced-motion:reduce){.download{transition:none}}

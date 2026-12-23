@@ -1,25 +1,39 @@
 <p align="center">
-  <img src="src/ui/icon.png" width="100" height="100" alt="仙尊管理器">
+  <img src="docs/icon.png" width="76" height="76" alt="仙尊管理器">
 </p>
 
 <h1 align="center">仙尊管理器</h1>
 
-<p align="center">在本地整理、试听和预览图片、音频与视频，把选中的原文件一起带进创作工具。</p>
+<p align="center">整理图片、试听音乐、预览视频，一次拖出多份素材。</p>
 
 <p align="center">
-  <a href="https://github.com/CLBF5201314/xianzun-manager/releases/download/v1.2.0/XianzunManager-Setup-1.2.0-x64.exe"><strong>下载 Windows x64 安装包</strong></a>　·　
-  <a href="https://github.com/CLBF5201314/xianzun-manager/releases/latest">最新版本</a>　·　
-  <a href="LICENSE">MIT 许可证</a>
+  <a href="https://clbf5201314.github.io/xianzun-manager/"><strong>打开中文下载页，自动推荐适合这台电脑的版本</strong></a>
 </p>
 
-![批量勾选不同类型的素材](docs/batch.png)
+<p align="center">
+  <a href="https://github.com/CLBF5201314/xianzun-manager/releases/latest/download/XianzunManager-Windows-x64.exe"><img src="docs/get-windows.svg" width="268" height="78" alt="下载最新版 · Windows 10 / 11 x64"></a>
+  <a href="https://github.com/CLBF5201314/xianzun-manager/releases/latest/download/XianzunManager-Mac.dmg"><img src="docs/get-mac.svg" width="268" height="78" alt="下载最新版 · Mac M 系列和 Intel 通用"></a>
+</p>
+
+<p align="center">按电脑系统点一次，只需下载一个文件。两个按钮都指向最新正式版。</p>
 
 ## 安装与更新
 
-- **首次安装**　下载并运行 `XianzunManager-Setup-1.2.0-x64.exe`。安装包暂未进行 Windows 代码签名，系统可能显示“未知发布者”。请从本仓库的 Releases 下载安装包。
-- **从旧渠道升级**　1.1.0 及更早版本需手动运行一次此安装包。先退出旧程序，选择原来的安装范围和位置。新版本沿用安装标识和数据目录，保留素材库、收藏、最近使用和偏好设置。
-- **后续更新**　点右上角的「软件更新」→「检查更新」。找到新版后，可依次选择「下载更新」和「重启并安装」。默认在启动约 14 秒后及每 6 小时自动检查一次，可在设置里关闭。无需手动下载 `latest.yml` 和 `.blockmap`。
+- **Windows 10 / 11 64 位**　[下载 EXE](https://github.com/CLBF5201314/xianzun-manager/releases/latest/download/XianzunManager-Windows-x64.exe)，双击运行。安装包尚未进行 Windows 代码签名，系统可能显示“未知发布者”。请核对下载来源。
+- **苹果电脑**　[下载 Mac 通用版 DMG](https://github.com/CLBF5201314/xianzun-manager/releases/latest/download/XianzunManager-Mac.dmg)，打开后将「仙尊管理器」拖入「应用程序」。支持 macOS 13 及以上版本，M 系列与 Intel 使用同一份安装包。尚无 Apple 开发者 ID 签名和公证，首次打开可能被系统拦截。请先核对来源，再查阅 [Apple 的安全打开说明](https://support.apple.com/zh-cn/102445)。
+- **正在使用 Windows 1.2.0**　点右上角「软件更新」→「检查更新」→「下载更新」→「重启并安装」。1.1.0 及更早版本请先退出，再手动运行一次新安装包，选择原来的安装范围和位置。
+- **以后有新版本**　默认在启动约 14 秒后和每 6 小时检查一次。开启「更新提醒」时会显示更新公告，可选「明天提醒」或「跳过此版本」。旧版关闭了自动检查的用户会沿用原选择。
+- **静默更新**　在「偏好设置 → 软件更新」中开启，后台下载并校验。Windows 等你点「重启并安装」，Mac 等你点「打开安装包」并手动替换。如果同时关闭后台更新和提醒，只在手动检查时连接更新服务。
+- **窗口与启动**　「开机自启动」默认关闭。可以设置启动后最小化、记住主窗口位置和大小、关闭时退出或隐藏、显示托盘或菜单栏图标。
 - **隐私**　无需登录。索引、缩略图、兼容预览和素材管理都在本机完成。检查更新会连接 GitHub，素材文件和素材库记录不会随版本检查上传。
+
+![深色模式下的音频卡片](docs/audio-dark.png)
+
+## 大文件夹与共享素材库
+
+选择目录后点一次「保存」即可。程序会先保存路径，随后在后台读取目录。窗口底部显示进度，首批卡片就绪后即可使用。点「停止扫描」会保留已保存的目录，随后可点「重新扫描」或按 F5。共享目录变更通知取决于服务器支持，断线重连后可手动刷新。
+
+列表只加载视口附近的卡片，播放中的音频仍会保留。网络素材的缩略图会在滚动停留后加载，网络音频按需读取。无法直接预览的专业格式可以从菜单打开系统应用。添加共享库只读取索引，导入、重命名或删除会直接影响共享文件，请先确认权限。
 
 ## 从建库到拖出素材
 
@@ -30,9 +44,13 @@
 5. **一次取多个文件**　点「批量选择」，勾选卡片左上角或点击卡片画面、名称。可跨分类、目录和搜索结果继续选择。拖动任意已选卡片或上方的「已选 N 项」，一次拖出整组。也可以点「复制所选」或按 Ctrl + C 后粘贴到目标窗口。
 6. 「全选当前」只作用于当前列表，「清空」取消所有勾选，「完成」或 Esc 退出批量选择。这些操作都不会删除原件。选择仅在本窗口有效。批量复制一次最多 4,096 个文件。
 
+![跨分类勾选和拖出素材](docs/batch.png)
+
 目标程序需要支持文件粘贴或多文件拖放。剪辑软件可能直接引用原路径，工程仍在使用时请保留素材位置。**右键「移到回收站」会操作真实文件**，请核对确认框里的路径。清空最近记录、取消收藏和取消勾选只改变列表状态。
 
 ## 常用操作
+
+Mac 上将 Ctrl 换成 ⌘，Alt 换成 ⌥。刷新还可使用 ⌘ + R。
 
 | 快捷键 | 功能 |
 | --- | --- |
@@ -47,7 +65,7 @@
 
 ## 数据和兼容性
 
-配置文件位于 `%APPDATA%\xianzun-manager\library.json`，缩略图及转码预览缓存位于同目录的 `thumbnails`。建议退出程序后再备份配置，素材原件需另外备份。部分 RAW、受保护音频及专业编码可能需要外部软件打开。程序用独立 FFmpeg 进程在本地生成兼容预览，拖出和复制始终使用原文件。
+配置和缓存保存在本机的应用数据目录。Windows 配置文件通常位于 `%APPDATA%\xianzun-manager\library.json`，Mac 位于用户的 `~/Library/Application Support/` 下。建议退出后备份 `library.json`，素材原件需另外备份。部分 RAW、受保护音频及专业编码可能需要外部软件打开。程序使用独立 FFmpeg 进程生成兼容预览，拖出和复制始终使用原文件。
 
 ## 开发和验证
 
@@ -61,15 +79,17 @@ npm.cmd run test:electron
 npm.cmd start
 ```
 
-`test:electron` 使用独立测试库、静音媒体和隐藏的 Electron 测试窗口，模拟回收站并截获拖出请求，不操作用户的素材或剪贴板。可通过 `npm.cmd run test:ui` 复核不同窗口尺寸、外观、目录布局和混选交互。该测试使用 Playwright 和本机 Chromium 浏览器，可通过 `PREVIEW_PLAYWRIGHT` 与 `PREVIEW_CHROME` 指定模块和浏览器的绝对路径。
+`test:electron` 使用独立测试库、静音媒体和隐藏的 Electron 测试窗口，模拟回收站并截获拖出请求，不操作用户的素材或剪贴板。可通过 `npm.cmd run test:ui` 复核不同窗口尺寸、外观、目录布局、混选交互和 Mac 版快捷键。界面测试使用模拟的平台信息、Playwright 和本机 Chromium 浏览器，可通过 `PREVIEW_PLAYWRIGHT` 与 `PREVIEW_CHROME` 指定模块和浏览器的绝对路径。
 
 ```powershell
 npm.cmd run dist
 npm.cmd run audit:dist
 ```
 
-安装包、更新清单及对应的分块文件在 `release` 目录。正式发布请将同一构建的三个文件放到同一个 `v版本号` 的 GitHub Release 中。上传并校验完整后再发布。应用名称和 NSIS 安装 GUID 需要保持稳定。
+Mac 构建需在装有 Xcode 命令行工具的 macOS 上执行 `npm ci`、`npm run dist:mac`、`npm run test:mac` 和 `node tools/mac/verify.cjs`。仓库的「制作并验证 Mac 通用安装包」工作流仅手动触发。先在一台 Mac 上构建和测试，再用另一种芯片验证同一份 DMG。当前采用本地临时签名。
+
+发布方式见 [维护者发布清单](docs/release.md)。需要降级时可访问 [历史版本](https://github.com/CLBF5201314/xianzun-manager/releases)。
 
 ## 许可
 
-由 [CLBF5201314](https://github.com/CLBF5201314) 维护。项目代码采用 [MIT 许可证](LICENSE)。第三方组件各自按原许可证提供，包括 [Lucide](src/ui/icons.LICENSE)、Electron、Chromium、更新依赖及作为独立进程运行的 FFmpeg。FFmpeg 按 GPLv3 分发，安装目录 `resources/media` 包含许可、版本、构建配置与来源信息，另见 [FFmpeg 源码](https://ffmpeg.org/releases/ffmpeg-6.1.1.tar.xz) 和 [Windows 构建来源](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1)。
+由 [CLBF5201314](https://github.com/CLBF5201314) 维护。项目代码采用 [MIT 许可证](LICENSE)。第三方组件各自按原许可证提供，包括 [Lucide](src/ui/icons.LICENSE)、Electron、Chromium、更新依赖及作为独立进程运行的 FFmpeg。FFmpeg 的许可证与构建来源随安装包提供，Windows 见 `resources/media`，Mac 见应用包内的 `Contents/Resources/media`。另见 [FFmpeg 源码](https://ffmpeg.org/releases/) 和 [各平台构建来源](https://github.com/eugeneware/ffmpeg-static/releases/tag/b6.1.1)。
