@@ -13,6 +13,7 @@ on:
         options:
           - macos-26
           - macos-15
+          - xcode-27
       intel:
         description: Intel 芯片环境
         type: choice

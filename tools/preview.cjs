@@ -32,6 +32,7 @@ const views = [
   ['empty',1400,900,'top','light'], ['light',1440,900,'left','light'],
   ['dark',1440,900,'left','dark'], ['compact',900,570,'left','light'],
   ['top',1440,900,'top','light'], ['right',1440,900,'right','light'],
+  ['mac',1280,800,'left','light'], ['mac-compact',900,570,'left','dark'],
 ];
 
 // Small deterministic, self-generated fixtures. Only QA scans these folders.
@@ -258,9 +259,9 @@ async function screenshot(page,name) {
 
 async function preview(browser,fixtures,[name,width,height,nav,theme]) {
   const {roots,data}=fixtures;
-  const empty=name==='empty';
+  const empty=name==='empty',mac=name.startsWith('mac');
   const initial={roots:empty?[]:roots,stars:[],recent:[],prefs:empty?{}:{nav,theme,size:3,sort:'name-asc',updateReminder:true,autoUpdate:false},links:[],
-    loginStatus:{enabled:false,supported:true},
+    platform:mac?'darwin':'win32',loginStatus:{enabled:false,supported:true},
     formats,version,repo,globalKey:true,update:{status:'idle',message:'',version:'',percent:0,repo}};
   const errors=[],seen=new Set();
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,
@@ -275,7 +276,7 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
     await page.goto(origin+'/index.html',{waitUntil:'load',timeout:15000});
     // Electron's Windows overlay lives outside the renderer. Draw its footprint
     // in screenshots and independently check that it doesn't obscure controls.
-    await page.evaluate(()=>{
+    if(!mac)await page.evaluate(()=>{
       const caption=document.createElement('div');
       caption.id='preview-windows-caption';
       caption.style.cssText='position:fixed;top:0;right:0;height:50px;width:138px;pointer-events:none;display:flex;align-items:center;justify-content:space-around;color:var(--text)';
@@ -293,7 +294,8 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
       decoded:[...document.images].filter(i=>i.src.includes('/media?')&&i.naturalWidth>0).length,
       broken:[...document.images].filter(i=>i.src&&i.complete&&!i.naturalWidth&&i.getBoundingClientRect().width>0).length,
       overlaps:[...document.querySelectorAll('header button,header input,header select')].filter(b=>{
-        const r=b.getBoundingClientRect();return r.width>0&&r.right>innerWidth-138&&r.top<50;
+        const r=b.getBoundingClientRect(),mac=document.documentElement.classList.contains('mac');
+        return r.width>0&&r.top<50&&(mac?r.left<86:r.right>innerWidth-138);
       }).map(b=>b.title||b.id||b.innerText),
       text:document.body.innerText.trim().slice(0,145),
     }));
@@ -301,7 +303,7 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
     assert.equal(info.title,'仙尊管理器');
     assert.equal(info.overflow,0,name+' 内容超出窗口');
     assert.equal(info.broken,0,name+' 存在失效图片');
-    assert.deepEqual(info.overlaps,[],name+' 有操作控件与右上角窗口按钮重叠');
+    assert.deepEqual(info.overlaps,[],name+' 有操作控件与系统窗口按钮重叠');
     assert.doesNotMatch(await page.locator('body').innerText(),/Animate|\.fla\b|示例素材|案例卡片|生成预览图|AN素材导入/i);
     const side=await page.locator('#side').boundingBox(),main=await page.locator('main').boundingBox();
     assert.ok(side&&main,'缺少导航或素材列表');
@@ -317,7 +319,19 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
       assert.ok(seen.size>0&&info.decoded>0,name+' 未加载素材图');
       if(name==='light') await interaction(page,data);
       if(['light','compact','dark'].includes(name)) await batchInteraction(page,data,name);
-      if(['light','compact','dark'].includes(name)) await preferencesInteraction(page,name);
+      if(mac){
+        assert.ok(await page.locator('html.mac').count());
+        await page.keyboard.press('Meta+f');
+        assert.ok(await page.locator('#query').evaluate(el=>document.activeElement===el));
+        await page.locator('#query').blur();
+        await page.locator('#startBatch').click();
+        await page.keyboard.press('Meta+a');
+        assert.equal(await page.locator('.tile.picked').count(),data.items.length);
+        await page.keyboard.press('Meta+c');
+        await page.waitForFunction(n=>window.__previewCalls.some(c=>c.action==='copy-many'&&c.p.length===n),data.items.length);
+        await page.keyboard.press('Escape');
+      }
+      if(mac||['light','compact','dark'].includes(name)) await preferencesInteraction(page,name);
       if(name==='dark') await largeLibrary(page);
     }
     assert.deepEqual(errors,[],name+' 渲染有错误');
@@ -387,7 +401,7 @@ async function preferencesInteraction(page,name){
     await menu.waitFor();
     assert.equal(await menu.locator('[data-op=preview]').count(),label?1:0);
     if(label)assert.equal(await menu.locator('[data-op=preview]').innerText(),label);
-    else assert.deepEqual(await menu.locator('button').allTextContents(),['复制素材','复制文件路径','用系统应用打开','打开所在目录','收藏素材','重命名','移到回收站']);
+    else assert.deepEqual(await menu.locator('button').allTextContents(),['复制素材','复制文件路径','用系统应用打开','打开所在目录','收藏素材','重命名',name.startsWith('mac')?'移到废纸篓':'移到回收站']);
     await page.keyboard.press('Escape');
     await tile.locator('.cover').click({button:'right',position:{x:40,y:48}});
     assert.equal(await menu.locator('[data-op=preview]').count(),label?1:0);
@@ -396,6 +410,12 @@ async function preferencesInteraction(page,name){
   await page.locator('#titlebar [data-op=settings]').click();
   await dialog.locator('[data-page=window]').click();
   const login=dialog.locator('#pref-startAtLogin');
+  if(name.startsWith('mac')){
+    const text=await dialog.innerText();
+    assert.match(text,/程序坞/);
+    assert.match(text,/菜单栏/);
+    assert.doesNotMatch(text,/Windows|任务栏|托盘/);
+  }
   assert.ok(!await login.isChecked());
   await page.mouse.move(5,100);
   await screenshot(page,'prefs-window-'+name);
@@ -444,7 +464,8 @@ async function preferencesInteraction(page,name){
   await emit({...info,status:'downloading',percent:65,message:'正在下载 1.3.0 · 65%'});
   assert.equal(await dialog.locator('progress').evaluate(p=>p.value),65);
   await emit({...info,status:'ready',percent:100,message:'新版本已下载，保存工作后可重启安装。'});
-  assert.equal(await dialog.locator('#updateAction').innerText(),'重启并安装');
+  assert.equal(await dialog.locator('#updateAction').innerText(),name.startsWith('mac')?'打开安装包':'重启并安装');
+  if(name.startsWith('mac'))assert.match(await dialog.locator('#updateHint').innerText(),/应用程序/);
   await dialog.locator('#skipUpdate').click();await noDialog();
   assert.ok(await page.locator('#updateQuick').isHidden());
   await emit({...info,version:'1.3.1',status:'ready',changes:['<img src=x onerror=window.invalid=1>']});
