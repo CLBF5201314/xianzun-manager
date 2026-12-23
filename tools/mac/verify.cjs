@@ -30,7 +30,7 @@ async function verify(){
   const media=path.join(res,'media','ffmpeg');
   run('codesign',['--verify','--deep','--strict','--verbose=2',bundle]);
   for(const file of [binary,media,path.join(res,'LibraryIndex'),path.join(res,'ClipboardBridge')]){
-    run('lipo',['-verify_arch','arm64','x86_64',file]);
+    run('lipo',[file,'-verify_arch','arm64','x86_64']);
     fs.accessSync(file,fs.constants.X_OK);
   }
   assert.ok(!fs.existsSync(path.join(res,'ClipboardBridge.exe')));
