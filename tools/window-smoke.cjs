@@ -59,7 +59,9 @@ module.exports=async function checkWindow(wc,output){
       await until(()=>bar&&!owner.isVisible(),'fold');
       const elapsed=Date.now()-started;
       assert.equal(BrowserWindow.getAllWindows().length,2);
-      assert.ok(!bar.isDestroyed()&&bar.isAlwaysOnTop());
+      assert.ok(!bar.isDestroyed());
+      console.log('compact window',JSON.stringify({native,visible:bar.isVisible(),pinned:bar.isAlwaysOnTop(),bounds:bar.getBounds(),max}));
+      await until(()=>bar.isAlwaysOnTop()&&(!native||bar.isVisible()),'visible floating bar');
       assert.ok(bar.webContents.getURL().includes('/compact.html'));
       const exec=s=>bar.webContents.executeJavaScript(s,true);
       const info=await exec("({width:innerWidth,height:innerHeight,api:!!window.api,overflow:document.body.scrollWidth>innerWidth,ready:document.images[0].naturalWidth>0})");

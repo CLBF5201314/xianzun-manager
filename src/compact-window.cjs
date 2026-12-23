@@ -74,6 +74,9 @@ function createCompactWindows({app, screen, BrowserWindow, icon, dark, show}) {
       if (quitting || owner.isDestroyed() || !owner.isVisible() || owner.isMinimized()) return dismiss();
       keepVisible(bar);
       bar.showInactive();
+      // On macOS ordering a window front without activating it can change
+      // the native window level. Apply it after ordering; leave the owner alone.
+      bar.setAlwaysOnTop(true,'floating');
       folded=true;
       owner.hide();
     });

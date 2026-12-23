@@ -21,7 +21,8 @@ function fixture(){
     isMinimized(){return false}
     isVisible(){return this.visible}
     isDestroyed(){return this.dead}
-    showInactive(){this.visible=true}
+    showInactive(){this.visible=true;this.level='normal'}
+    setAlwaysOnTop(on,level){this.level=on?level:'normal'}
     hide(){this.visible=false}
     show(){this.visible=true;this.emit('show')}
     destroy(){this.dead=true;this.emit('closed')}
@@ -46,6 +47,7 @@ test('收纳条在当前工作区内，处理负坐标、缩放和显示器断�
   assert.equal(bar.popup().action,'deny');
   assert.equal(bar.hash,'dark');
   bar.emit('ready-to-show');
+  assert.equal(bar.level,'floating');
   disconnect();assert.equal(o.x,0);assert.equal(o.y,47);
 });
 
