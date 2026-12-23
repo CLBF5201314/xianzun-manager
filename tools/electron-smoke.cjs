@@ -208,6 +208,10 @@ async function checks(wc){
     await js("document.querySelector('#startBatch').click();document.querySelector('#selectVisible').click()");
     assert.equal(await js("document.querySelector('#batchCount').innerText"),'已选 549 项');
     assert.equal(await js("document.querySelectorAll('.tile:not(.picked)').length"),0);
+    await require('./window-smoke.cjs')(wc,base);
+    assert.equal(await top(),before);
+    assert.equal(await js("document.querySelector('#batchCount').innerText"),'已选 549 项');
+    assert.ok(await js('qaAudio.isConnected&&!qaAudio.paused'));
     const selected=await js("(()=>{const b=document.querySelector('#batchHandle').getBoundingClientRect();return [b.x+10,b.y+15]})()");
     await gesture(...selected,selected[0]+42,selected[1]+15);
     await until("document.querySelector('#batchCount').innerText==='已选 549 项'");

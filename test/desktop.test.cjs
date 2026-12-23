@@ -5,7 +5,7 @@ test('个人版首屏、窗口授权、建库、复制、收藏、历史、重�
  const temp=fs.mkdtempSync(path.join(os.tmpdir(),'xianzun-offline-')),root=path.join(temp,'测试图库');fs.mkdirSync(root);
  const app=new EventEmitter(),handlers=new Map();let instance,serve,cb,clipboardValue='',lastDrag,drag,opts,copied;
  Object.assign(app,{isPackaged:false,requestSingleInstanceLock:()=>true,whenReady:()=>Promise.resolve(),setAppUserModelId(){},getPath:()=>temp,getVersion:()=>require('../package.json').version});
- const mock={app,BrowserWindow:class extends EventEmitter{
+ const mock={app,screen:new EventEmitter(),BrowserWindow:class extends EventEmitter{
   static fromWebContents(w){return w===instance.webContents?instance:null}constructor(o){super();opts=o;instance=this;this.webContents={startDrag:d=>lastDrag=d,send(){},on(){},setWindowOpenHandler(){}}}isDestroyed(){return false}loadFile(p){this.url=pathToFileURL(p).href}
  },ipcMain:{handle:(k,f)=>handlers.set(k,f),on:(k,h)=>{if(k==='drag')drag=h}},nativeImage:{createFromPath:()=>({resize:()=>1})},protocol:{registerSchemesAsPrivileged(){},handle:(s,h)=>serve=h},globalShortcut:{register:(k,f)=>{cb=f;return true},unregisterAll(){}},shell:{openPath:async()=>''},clipboard:{writeText:p=>clipboardValue=p},dialog:{showMessageBox:async()=>({response:1}),showOpenDialog:async()=>({filePaths:[root]})},Menu:{setApplicationMenu(){}},session:{defaultSession:{setPermissionRequestHandler(){}}}};
  const orig=Module._load;
@@ -15,6 +15,10 @@ test('个人版首屏、窗口授权、建库、复制、收藏、历史、重�
  assert.equal(typeof cb,'function');assert.equal((await call('state')).repo,'CLBF5201314/xianzun-manager');const first=await call('scan');assert.equal(first.items.length,0);assert.equal(first.folders.length,0);
  assert.equal(opts.titleBarStyle,'hidden');assert.equal(opts.frame,true);assert.ok(opts.closable&&opts.maximizable&&opts.minimizable);assert.equal(opts.titleBarOverlay.height,50);assert.ok(opts.webPreferences.sandbox);
  assert.ok((await call('state')).formats.audio.includes('flac'));
+ assert.deepEqual((await call('state')).developer,{name:'贫民窟的百万男孩👦（虾仁仙尊）',wechat:'CLBF5200'});
+ assert.equal(await call('command','copy-wechat','untrusted text'),true);
+ assert.equal(clipboardValue,'CLBF5200');
+ clipboardValue='';
  const media=p=>serve(new Request('asset://local/media?path='+encodeURIComponent(p)+'&mode=thumb'));
  assert.equal((await media(path.join(temp,'library.json'))).status,403);
  await assert.rejects(handlers.get('state')({...ev,senderFrame:{url:'https://example.invalid'}}),/未知的窗口/);

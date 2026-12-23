@@ -92,12 +92,24 @@ async function verify(){
       await wait(200);
     }
     assert.deepEqual(info,{v:pkg.version,os:'darwin',media:1,tray:false,errors:false});
+    const about=await evaluate(`(async()=>{
+      document.querySelector('#titlebar [data-op=settings]').click();
+      document.querySelector('[data-page=about]').click();
+      document.querySelector('.portrait').click();
+      const portrait=document.querySelector('#portraitZoom[open] img');
+      const images=[...document.querySelectorAll('.supportCode img'),portrait];
+      await Promise.all(images.map(i=>i.decode()));
+      document.querySelector('#portraitZoom button').click();
+      document.getElementById('dialog').close();
+      return {pixels:images.map(i=>i.naturalWidth),brand:document.querySelector('.brand img').getBoundingClientRect().x};
+    })()`);
+    assert.deepEqual(about,{pixels:[671,887,1024],brand:90});
     fs.writeFileSync(path.join(library,'新增.wav'),fs.readFileSync(file));
     let count=0;
     for(let i=0;i<45&&count!==2;i++){await wait(200);count=await evaluate("document.querySelectorAll('.tile').length")}
     assert.equal(count,2,'packaged directory watcher');
     console.log(JSON.stringify({verified:true,arch:process.arch,version:pkg.version,
-      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true}));
+      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,about}));
   }finally{
     socket?.close();
     if(child.exitCode===null)child.kill('SIGTERM');

@@ -6,9 +6,11 @@ const mac=process.platform==='darwin';
 const helperPath=name=>path.join(app.isPackaged?process.resourcesPath:path.resolve(__dirname,'../build'),name+(mac?'':'.exe'));
 const {createWindowManager,createLoginItem,setDesktopPreference,normalizePreferences}=require('./window-manager.cjs');
 const {createUpdatePolicy}=require('./update-policy.cjs');
+const {createCompactWindows}=require('./compact-window.cjs');
 const {createCatalog}=require('./catalog.cjs');
 const {Worker}=require('node:worker_threads');
 const repo=require('./release.json').repo;
+const developer=require('./developer.json');
 protocol.registerSchemesAsPrivileged([{scheme:'asset',privileges:{standard:true,secure:true,supportFetchAPI:true,stream:true}}]);
 // Keep the install GUID and npm name stable across Windows upgrades.
 if(!mac)app.setAppUserModelId('io.github.CLBF5201314.xianzunmanager');
@@ -24,9 +26,9 @@ try {cfg={...cfg,...JSON.parse(fs.readFileSync(file,'utf8'))}}catch{}
 for(const n of ['roots','stars','recent','links'])if(!Array.isArray(cfg[n]))cfg[n]=[];
 cfg.roots=cfg.roots.filter(r=>r&&typeof r.path==='string'&&path.isAbsolute(r.path)).map(r=>({...r,path:path.resolve(r.path),enabled:![false,0,'false','0'].includes(r.enabled)}));
 cfg.prefs=normalizePreferences(cfg.prefs);
-let desktop,policy,loginItem,loginStatus;
+let desktop,policy,loginItem,loginStatus,compact;
 const save=()=>{fs.mkdirSync(home,{recursive:true});fs.writeFileSync(file+'.tmp',JSON.stringify(cfg,null,2));fs.renameSync(file+'.tmp',file)};
-const appState=()=>({...cfg,formats,platform:process.platform,version:app.getVersion(),repo,globalKey,loginStatus,update:updates.getState()});
+const appState=()=>({...cfg,formats,platform:process.platform,version:app.getVersion(),repo,developer,globalKey,loginStatus,update:updates.getState()});
 const send=(name,payload,except)=>{for(const w of wins)if(w!==except&&!w.isDestroyed())w.webContents.send(name,payload)};
 function windowFor(e){let w=BrowserWindow.fromWebContents(e.sender);if(!wins.has(w)||e.senderFrame?.url!==validPage)throw Error('未知的窗口');return w}
 function caption(){const dark=cfg.prefs.theme==='dark';return {color:dark?'#1c1d21':'#f8f9fb',symbolColor:dark?'#eff1f5':'#20242c',height:50}}
@@ -36,7 +38,7 @@ function newWindow(startup=false){
  wins.add(w);w.webContents.setWindowOpenHandler(()=>({action:'deny'}));w.webContents.on('will-navigate',e=>e.preventDefault());
  desktop.attach(w,startup);w.loadFile(indexFile);return w;
 }
-function active(){return BrowserWindow.getFocusedWindow()||[...wins][0]}
+function active(){return compact?.ownerOf(BrowserWindow.getFocusedWindow())||[...wins][0]}
 function show(w){if(w.isMinimized())w.restore();w.show();w.focus()}
 function requireItem(p){const it=fileMap.get(p);if(!it)throw Error('素材已变化，请刷新素材库');return it}
 function fileAllowed(p){if(!fileMap.has(p))throw Error('仅能操作已索引的素材');return p}
@@ -137,6 +139,7 @@ function register(){
  bind('command',async(w,key,value,status)=>{
   
   if(key==='pin'){w.setAlwaysOnTop(!w.isAlwaysOnTop());return w.isAlwaysOnTop()}
+  if(key==='fold')return compact.fold(w,value);
   if(key==='new')newWindow();
   if(key==='clear-cache')return media.clear();
   if(key==='github')return shell.openExternal('https://github.com/'+repo+'/releases');
@@ -148,6 +151,7 @@ function register(){
   if(key==='release-claim')return policy.release(value,status);
   if(key==='skip'||key==='later')return policy.dismiss(key,value);
   if(key==='login-status')return loginStatus=loginItem.read();
+  if(key==='copy-wechat'){clipboard.writeText(developer.wechat);return true}
   if(key==='quit-app')app.quit();
  });
  bind('pickRoots',async w=>{const r=await dialog.showOpenDialog(w,chooseOpts(['openDirectory','multiSelections'],'添加素材库'));return r.filePaths.map(p=>{chosen.add(p);return {path:p,name:path.basename(p)||p,enabled:true}})});
@@ -231,7 +235,8 @@ else{
  updates=createUpdates({app,autoUpdater,repo,notify:s=>send('update',s),silent:()=>cfg.prefs.autoUpdate});
  policy=createUpdatePolicy({updates,cfg,save:commit});
  loginItem=createLoginItem(app);loginStatus=loginItem.read();
- desktop=createWindowManager({app,screen,Tray,Menu,nativeImage,icon:previewIcon,cfg,save,windows:wins,
+ compact=createCompactWindows({app,screen,BrowserWindow,icon:previewIcon,dark:()=>cfg.prefs.theme==='dark',show});
+ desktop=createWindowManager({app,screen,Tray,Menu,nativeImage,icon:previewIcon,cfg,save,windows:wins,isFolded:compact.isFolded,
    active,show,create:newWindow,notify:t=>send('notice',t),installing:updates.isInstalling});
  protocol.handle('asset',async req=>{const url=new URL(req.url),p=url.searchParams.get('path');
  if(url.hostname!=='local'||url.pathname!=='/media'||!fileMap.has(p))return new Response('',{status:403});

@@ -17,7 +17,7 @@ function isNewer(tag, current) {
   for (let i=1;i<=3;i++) if (+a[i] !== +b[i]) return +a[i] > +b[i];
   return false;
 }
-function macProvider({ app, repo, shell, fetch: request = globalThis.fetch }) {
+function macProvider({ app, repo, shell, fetch: request = globalThis.fetch, idleMs = 90_000 }) {
   const api = new EventEmitter();
   let target = null, ready = null;
   const opts = { headers: { 'User-Agent':'XianzunManager/' + app.getVersion(), Accept:'application/vnd.github+json' } };
@@ -59,11 +59,16 @@ function macProvider({ app, repo, shell, fetch: request = globalThis.fetch }) {
       return [output];
     };
     try { await verify(output,asset); return finish(); } catch { /* missing or incomplete cache */ }
-    const response = await request(asset.url,{signal:AbortSignal.timeout(15*60*1000)});
-    if (!response.ok || !response.body) throw Error('GitHub '+response.status);
+    // A big DMG may take much longer than 15 minutes on an active connection.
+    // Apply the deadline to the wait for headers or the next nonempty chunk.
+    const controller = new AbortController();
+    const stalled = Object.assign(Error('No progress while downloading the Mac update'),{code:'ETIMEDOUT'});
+    const timer = setTimeout(()=>controller.abort(stalled),idleMs);
+    timer.unref();
     let size = 0, last = -1;
     const hash = createHash('sha256');
     const checker = new Transform({transform(chunk,_enc,cb){
+      if (chunk.length) timer.refresh();
       size += chunk.length;
       if (size > asset.size) return cb(Error('SHA256 size mismatch'));
       hash.update(chunk);
@@ -72,11 +77,25 @@ function macProvider({ app, repo, shell, fetch: request = globalThis.fetch }) {
       cb(null,chunk);
     }});
     try {
-      await pipeline(Readable.fromWeb(response.body), checker, fs.createWriteStream(part,{flags:'wx',mode:0o600}));
+      const response = await request(asset.url,{signal:controller.signal});
+      if (!response.ok || !response.body) {
+        controller.abort();
+        throw Error('GitHub '+response.status);
+      }
+      timer.refresh();
+      await pipeline(Readable.fromWeb(response.body), checker, fs.createWriteStream(part,{flags:'wx',mode:0o600}),
+        {signal:controller.signal});
+      clearTimeout(timer);
       if (size !== asset.size || hash.digest('hex') !== asset.digest) throw Error('SHA256 checksum mismatch');
       await fs.promises.rename(part,output);
       return finish();
-    } finally { await fs.promises.unlink(part).catch(()=>{}); }
+    } catch (error) {
+      if (controller.signal.reason === stalled) throw stalled;
+      throw error;
+    } finally {
+      clearTimeout(timer);
+      await fs.promises.unlink(part).catch(()=>{});
+    }
   };
   api.openDiskImage = async version => {
     if (!ready || version !== ready.asset.version) throw Error('请先下载新版安装包');

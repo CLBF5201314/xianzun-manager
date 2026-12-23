@@ -80,6 +80,10 @@ dialog{border:1px solid var(--line);border-radius:18px;box-shadow:0 22px 70px #0
 .mac #titlebar{padding:0 16px 0 90px}
 .mac .brand{width:calc(var(--sidebar) - 102px);min-width:125px}
 .mac body{font-family:-apple-system,"PingFang SC",sans-serif}
+#titlebar .brand{min-width:147px}
+#foldWindow{margin-left:3px}
+#foldWindow:hover,#foldWindow:focus-visible{color:#6951c4;background:#7652cf13}
+.dark #foldWindow:hover,.dark #foldWindow:focus-visible{color:#cabdff;background:#bcaff51c}
 #grid{grid-auto-rows:var(--tile-height,auto)}
 #grid.virtual{display:block;position:relative}
 #grid.virtual>.tile{position:absolute;height:var(--tile-height);width:var(--tile-width);content-visibility:visible}

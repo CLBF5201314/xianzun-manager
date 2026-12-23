@@ -59,6 +59,7 @@ app.once('browser-window-created',(_event,w)=>{
       await js("document.querySelector('[data-op=end-batch]').click();document.querySelector('#titlebar [data-op=settings]').click();document.querySelector('[data-page=window]').click()");
       assert.ok(await js("document.getElementById('dialog').innerText.includes('程序坞')"));
       await js("document.getElementById('dialog').close()");
+      await require('../window-smoke.cjs')(wc,home);
       fs.copyFileSync(picture,path.join(root,'新增.png'));
       await until("document.querySelectorAll('.tile').length===4");
       console.log('PASS macOS',process.arch,'Electron',process.versions.electron,

@@ -68,7 +68,7 @@ function createLoginItem(app, executable = process.execPath, platform = process.
 }
 
 function createWindowManager({ app, screen, Tray, Menu, nativeImage, icon, cfg, save,
-    windows, active, show, create, notify, installing = () => false }) {
+    windows, active, show, create, notify, installing = () => false, isFolded = () => false }) {
   let tray = null, quitting = false, primary = null, timer = null;
   const prefs = cfg.prefs;
   function capture(w) {
@@ -82,7 +82,7 @@ function createWindowManager({ app, screen, Tray, Menu, nativeImage, icon, cfg, 
     if (!prefs.showTray) {
       if (tray) {
         // A settings change in another window must not leave a hidden window unreachable.
-        for (const w of windows) if (!w.isDestroyed() && !w.isVisible() && !w.isMinimized()) show(w);
+        for (const w of windows) if (!w.isDestroyed() && !w.isVisible() && !w.isMinimized() && !isFolded(w)) show(w);
         tray.destroy(); tray = null;
       }
       return;

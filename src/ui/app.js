@@ -583,7 +583,9 @@ function syncStars(){
  for(const el of qa('.tile',grid)){const r=entry(el);if(!r)continue;const b=qs('.star',el);b.classList.toggle('faved',starSet.has(r.path));b.title=starSet.has(r.path)?'取消收藏 · D':'收藏 · D'}
  if(viewerItem)qs('[data-op=fav]',view)?.classList.toggle('heart',starSet.has(viewerItem.path))
 }
+let menuScrollTop=0;
 function more(r,x,y){
+ menuScrollTop=$('scroller').scrollTop;
  menuItem=r;
  const row=(k,i,t,cls='')=>'<button data-op="'+k+'" class="'+cls+'">'+ic(i)+wording(t)+'</button>';
  const previewEntry=r.type==='audio'?'':row('preview',r.type==='asset'?'expand':'play',r.type==='asset'?'预览大图':'播放视频');
@@ -639,8 +641,28 @@ function prefSwitch(key,label,detail,checked=prefs[key],disabled=false){
  return prefRow(key,label,detail,'<input class="switch" type="checkbox" role="switch" data-pref="'+key+'" id="pref-'+key+
   '" aria-describedby="pref-'+key+'-hint" '+(checked?'checked ':'')+(disabled?'disabled':'')+'>')
 }
+const supportZoom=$('supportZoom'),portraitZoom=$('portraitZoom');
+for(const zoom of [supportZoom,portraitZoom]){
+ zoom.addEventListener('click',e=>{if(e.target===zoom)zoom.close()});
+ dialog.addEventListener('close',()=>{if(zoom.open)zoom.close()})
+}
+function showCode(button){
+ const source=qs('img',button),image=qs('img',supportZoom);
+ image.src=source.src;
+ image.alt=source.alt;
+ $('codeTitle').textContent=qs('b',button).textContent;
+ $('codeHint').textContent='用'+(button.classList.contains('wechat')?'微信':'支付宝')+'扫一扫，确认收款人后再赞助';
+ supportZoom.showModal()
+}
+async function copyWechat(button){
+ if(!await api.command('copy-wechat'))throw Error('微信号复制失败');
+ const result=qs('.copyResult',button);
+ result.textContent='已复制';
+ clearTimeout(button.copyTimer);
+ button.copyTimer=setTimeout(()=>{result.textContent=''},1800)
+}
 function settings(tab='appearance'){
- const pages=[['appearance','sliders-horizontal','外观与预览'],['window','panels-top-left','窗口与启动'],['update','circle-arrow-down','软件更新']];
+ const pages=[['appearance','sliders-horizontal','外观与预览'],['window','panels-top-left','窗口与启动'],['update','circle-arrow-down','软件更新'],['about','user-round','关于我']];
  const nav='<div class="prefTabs" role="group" aria-label="设置类别">'+pages.map(([id,icon,name])=>
   '<button data-op="pref-page" data-page="'+id+'" aria-pressed="'+(id===tab)+'">'+ic(icon)+name+'</button>').join('')+'</div>';
  let body='';
@@ -656,6 +678,8 @@ function settings(tab='appearance'){
    prefSelect('updateReminder','更新提醒',{true:'开启（提示更新）',false:'关闭（不提示）'},'弹出更新公告，并在侧栏显示快捷入口。静默更新时，下载完成后再提醒。')+
    '<p class="prefInfo" id="checkSchedule"></p>'+
    '<button data-win="github" class="releaseLink">'+ic('external-link')+'在 GitHub 查看历史版本</button>';
+ }else if(tab==='about'){
+  body=$('aboutTemplate').innerHTML;
  }else{
   body=prefSelect('theme','外观',{light:'浅色',dark:'深色'})+
    prefSelect('nav','素材库位置',{left:'左侧栏',top:'顶部栏',right:'右侧栏'})+
@@ -672,6 +696,11 @@ function settings(tab='appearance'){
   '<button data-op="keys">'+ic('keyboard')+'快捷键</button><span class="space"></span>'+
   (tab==='window'?'<button data-win="quit-app">退出应用</button>':'')+'<button class="primary" data-op="cancel">完成</button>');
  dialog.classList.add('preferences');
+ if(tab==='about'){
+  $('developerName').textContent=state.developer.name;
+  $('developerContact').textContent='微信号：'+state.developer.wechat;
+  qs('.contact',dialog).setAttribute('aria-label','复制微信号 '+state.developer.wechat)
+ }
  qs('.dBody',dialog).scrollTop=0;
  syncSettings();
  if(tab==='window')readLoginStatus().catch(error)
@@ -870,10 +899,24 @@ async function perform(op,r,el){
  if(op==='clear-selection'){selection.clear();rangeStart=null;return syncSelection()}
  if(op==='copy-selection')return copySelection();
  if(op==='cancel'){endModal();return}
+ if(op==='fold-window'){
+  const {x,y,width,height}=el.getBoundingClientRect();
+  return api.command('fold',{x:x+width/2,y:y+height/2})
+ }
  if(op==='back'||op==='forward'){pos=Math.max(0,Math.min(order.length-1,pos+(op==='back'?-1:1)));route(order[pos],true);return}
  if(op==='theme'){await setPref('theme',prefs.theme==='dark'?'light':'dark');return}
  if(op==='keys')return keys();if(op==='settings')return settings();if(op==='updates')return updatesDialog();
- if(op==='pref-page')return settings(el.dataset.page);
+ if(op==='pref-page'){
+  settings(el.dataset.page);
+  qs('.prefTabs [aria-pressed=true]',dialog).focus({preventScroll:true});
+  return
+ }
+ if(op==='copy-wechat')return copyWechat(el);
+ if(op==='zoom-portrait'){
+  qs('img',portraitZoom).src='developer/portrait.png';
+  return portraitZoom.showModal()
+ }
+ if(op==='zoom-code')return showCode(el);
  if(['check','download','install','skip','later'].includes(op))return updateAction(op);
  if(op==='layout'){const modes=['top','left','right'];await setPref('nav',modes[(modes.indexOf(prefs.nav)+1)%3]);tree();return}
  if(op==='fold-top'){topFolded=!topFolded;tree();return}
@@ -952,7 +995,8 @@ document.addEventListener('change',async e=>{
  await setPref(k,el.type==='checkbox'?el.checked:k==='gif'?Number(el.value):el.value);
  if(!['theme','size','bg','fit'].includes(k))render()
 });
-$('scroller').addEventListener('scroll',()=>{if(!pop.hidden)closePop();scheduleGrid()},{passive:true});
+// Scroll notifications may arrive after a click already opened a menu at the new position.
+$('scroller').addEventListener('scroll',e=>{if(!pop.hidden&&e.target.scrollTop!==menuScrollTop)closePop();scheduleGrid()},{passive:true});
 $('scroller').addEventListener('wheel',e=>{if(!commandKey(e))return;e.preventDefault();setPref('size',Math.max(1,Math.min(9,+prefs.size+(e.deltaY<0?1:-1))))},{passive:false});
 document.addEventListener('keydown',e=>{
  const k=e.key.toLowerCase();if(dialog.open){if(k==='enter'&&e.target.id==='newName')qs('[data-op=do-rename]',dialog).click();return}

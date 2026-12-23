@@ -9,7 +9,7 @@ const { macProvider, isNewer, artifact } = require('../src/mac-updates.cjs');
 const { createUpdates } = require('../src/updates.cjs');
 const { createLoginItem } = require('../src/window-manager.cjs');
 
-function fixture(t){
+function fixture(t,options={}){
   const home=fs.mkdtempSync(path.join(os.tmpdir(),'xz-mac-update-'));
   t.after(()=>fs.rmSync(home,{recursive:true,force:true}));
   const repo='example/manager',app={isPackaged:true,getPath:()=>home,getVersion:()=> '1.2.1'};
@@ -25,10 +25,10 @@ function fixture(t){
       return Response.json(release);
     }
     assert.equal(url,'https://github.com/'+repo+'/releases/download/v1.3.0/'+artifact);
-    return new Response(bytes);
+    return options.download ? options.download(bytes,opts) : new Response(bytes);
   };
   const shell={openPath:async file=>{opened.push(file);return ''},showItemInFolder:assert.fail};
-  const provider=macProvider({app,repo,shell,fetch});
+  const provider=macProvider({app,repo,shell,fetch,idleMs:options.idleMs});
   const updates=createUpdates({app,repo,autoUpdater:provider,notify:s=>events.push(s)});
   return {home,opened,requests,events,release,updates,bytes};
 }
@@ -84,4 +84,57 @@ test('Mac 登录项使用系统原生的 openAtLogin，不写入 Windows 参数'
   assert.equal(login.read().enabled,false);
   assert.equal(login.write(true).enabled,true);
   assert.equal(login.write(false).enabled,false);
+});
+
+test('Mac 下载只限制无进度时间，持续收到数据时可超过多个等待周期',async t=>{
+  const idleMs=200, start=Date.now();
+  const {updates,events,opened}=fixture(t,{idleMs,download:bytes=>{
+    let cursor=0;
+    return new Response(new ReadableStream({
+      async pull(c){
+        await new Promise(resolve=>setTimeout(resolve,45));
+        c.enqueue(bytes.subarray(cursor,cursor+3));
+        cursor+=3;
+        if(cursor>=bytes.length)c.close();
+      }
+    }));
+  }});
+  await updates.check();
+  assert.equal((await updates.download()).status,'ready');
+  assert.ok(Date.now()-start>idleMs*2);
+  assert.ok(events.filter(e=>e.status==='downloading').length>6);
+  assert.deepEqual(opened,[]);
+});
+
+test('Mac 下载停滞会中断清理，重新检查可以完整下载',async t=>{
+  let attempts=0,cancelled=false;
+  const {updates,home,opened}=fixture(t,{idleMs:130,download:bytes=>{
+    if(++attempts>1)return new Response(bytes);
+    return new Response(new ReadableStream({
+      start(c){c.enqueue(bytes.subarray(0,2))},
+      cancel(){cancelled=true}
+    }));
+  }});
+  const alive=setTimeout(()=>{},3000);
+  t.after(()=>clearTimeout(alive));
+  await updates.check();
+  const stalled=await updates.download();
+  assert.equal(stalled.status,'error');
+  assert.match(stalled.message,/网络/);
+  assert.ok(cancelled);
+  assert.deepEqual(fs.readdirSync(path.join(home,'updates')),[]);
+  assert.equal((await updates.check()).status,'available');
+  assert.equal((await updates.download()).status,'ready');
+  assert.deepEqual(opened,[]);
+});
+
+test('Mac 连接一直不返回响应头时也能超时退出',async t=>{
+  const alive=setTimeout(()=>{},3000);
+  t.after(()=>clearTimeout(alive));
+  const {updates,home}=fixture(t,{idleMs:90,download:(_,opts)=>new Promise((_,reject)=>{
+    opts.signal.addEventListener('abort',()=>reject(opts.signal.reason),{once:true});
+  })});
+  await updates.check();
+  assert.match((await updates.download()).message,/网络/);
+  assert.deepEqual(fs.readdirSync(path.join(home,'updates')),[]);
 });

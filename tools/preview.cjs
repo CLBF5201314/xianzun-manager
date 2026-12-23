@@ -13,6 +13,7 @@ const formats={asset:[...IMAGE_EXTENSIONS],audio:[...AUDIO_EXTENSIONS],video:[..
 const { createLibrary } = require('../src/library.cjs');
 const { createMedia } = require('../src/media.cjs');
 const { repo } = require('../src/release.json');
+const developer = require('../src/developer.json');
 const { version } = require('../package.json');
 const { chromium } = require(process.env.PREVIEW_PLAYWRIGHT || 'playwright');
 const executablePath = process.env.PREVIEW_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
@@ -150,6 +151,7 @@ function setupMock({ initial, data, roots }) {
     },
     command:async (action,value) => {
       calls.push({kind:'command',action});
+      if(action==='copy-wechat')return true;
       if(action==='claim-update')return !!state.prefs.updateReminder;
       if(action==='skip'){state.skippedUpdate=value;commit();emit('onUpdate',{status:'idle',version:state.version});return true}
       if(action==='later')return true;
@@ -262,7 +264,7 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
   const empty=name==='empty',mac=name.startsWith('mac');
   const initial={roots:empty?[]:roots,stars:[],recent:[],prefs:empty?{}:{nav,theme,size:3,sort:'name-asc',updateReminder:true,autoUpdate:false},links:[],
     platform:mac?'darwin':'win32',loginStatus:{enabled:false,supported:true},
-    formats,version,repo,globalKey:true,update:{status:'idle',message:'',version:'',percent:0,repo}};
+    formats,version,repo,developer,globalKey:true,update:{status:'idle',message:'',version:'',percent:0,repo}};
   const errors=[],seen=new Set();
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,
     locale:'zh-CN',colorScheme:theme,serviceWorkers:'block',acceptDownloads:false});
@@ -282,6 +284,18 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
       caption.style.cssText='position:fixed;top:0;right:0;height:50px;width:138px;pointer-events:none;display:flex;align-items:center;justify-content:space-around;color:var(--text)';
       caption.innerHTML='<svg viewBox="0 0 138 50" width="138" height="50" fill="none" stroke="currentColor" stroke-width="1"><path d="M18 25.5h10M64 20.5h10v10H64zM110 20l10 10m-10 0 10-10"/></svg>';
       document.body.appendChild(caption);
+    });
+    // Only the offline preview needs placeholders for the native macOS buttons.
+    if(mac)await page.evaluate(()=>{
+      const lights=document.createElement('div');
+      lights.id='preview-mac-caption';
+      lights.style.cssText='position:fixed;top:18px;left:16px;display:flex;gap:8px;pointer-events:none';
+      for(const color of ['#ff5f57','#febc2e','#28c840']){
+        const dot=document.createElement('span');
+        dot.style.cssText='width:14px;height:14px;border-radius:50%;background:'+color+';box-shadow:inset 0 0 0 1px #0001';
+        lights.append(dot);
+      }
+      document.body.append(lights);
     });
     if(empty) await page.locator('#empty:visible').waitFor();
     else await page.locator('.card[data-id]').first().waitFor();
@@ -304,6 +318,8 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
     assert.equal(info.overflow,0,name+' 内容超出窗口');
     assert.equal(info.broken,0,name+' 存在失效图片');
     assert.deepEqual(info.overlaps,[],name+' 有操作控件与系统窗口按钮重叠');
+    const brand=await page.locator('#titlebar .brand img').boundingBox();
+    assert.equal(brand.x,mac?90:width<=1100?13:17,'品牌图标偏离系统标题栏原位置');
     assert.doesNotMatch(await page.locator('body').innerText(),/Animate|\.fla\b|示例素材|案例卡片|生成预览图|AN素材导入/i);
     const side=await page.locator('#side').boundingBox(),main=await page.locator('main').boundingBox();
     assert.ok(side&&main,'缺少导航或素材列表');
@@ -331,7 +347,14 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
         await page.waitForFunction(n=>window.__previewCalls.some(c=>c.action==='copy-many'&&c.p.length===n),data.items.length);
         await page.keyboard.press('Escape');
       }
-      if(mac||['light','compact','dark'].includes(name)) await preferencesInteraction(page,name);
+      if(mac||['light','compact','dark'].includes(name)){
+        const fold=page.locator('#foldWindow');
+        const b=await fold.boundingBox(),next=await page.locator('.headTools button').first().boundingBox();
+        assert.ok(b.x+b.width<next.x,'收纳按钮与后退操作重叠');
+        await fold.click();
+        assert.equal(await page.evaluate(()=>window.__previewCalls.filter(c=>c.action==='fold').length),1);
+        await preferencesInteraction(page,name);
+      }
       if(name==='dark') await largeLibrary(page);
     }
     assert.deepEqual(errors,[],name+' 渲染有错误');
@@ -389,6 +412,53 @@ async function largeLibrary(page){
   console.log('PASS 50000 rows, 1200 folders, resize, scroll, search, restore and selection',JSON.stringify(stats));
 }
 
+async function aboutInteraction(page,dialog,name){
+  await dialog.locator('[data-page=about]').click();
+  await page.mouse.move(10,90);
+  assert.equal(await dialog.locator('#developerName').innerText(),developer.name);
+  assert.equal(await dialog.locator('#developerContact').innerText(),'微信号：'+developer.wechat);
+  const controls=dialog.locator('.supportCode');
+  assert.deepEqual(await controls.locator('b').allTextContents(),['微信支付','支付宝']);
+  await screenshot(page,'about-'+name);
+  assert.ok(await dialog.locator('.dBody').evaluate(el=>el.scrollHeight<=el.clientHeight+1),'关于我内容超出窗口 '+name);
+  const avatar=dialog.locator('.portrait'), portrait=page.locator('#portraitZoom[open]');
+  for(const method of ['button','escape','backdrop']){
+    await avatar.click();
+    await portrait.waitFor();
+    assert.deepEqual(await portrait.locator('img').evaluate(async i=>{await i.decode();return [i.naturalWidth,i.naturalHeight]}),[1024,1024]);
+    if(method==='button'){
+      await page.mouse.move(10,10);
+      await screenshot(page,'portrait-'+name);
+      await portrait.getByRole('button',{name:'关闭头像大图'}).click();
+    }else if(method==='escape')await page.keyboard.press('Escape');
+    else await page.mouse.click(4,4);
+    await portrait.waitFor({state:'hidden'});
+    assert.ok(await avatar.evaluate(el=>document.activeElement===el));
+  }
+  for(const channel of ['wechat','alipay']){
+    const card=dialog.locator('.supportCode.'+channel),img=card.locator('img');
+    const url=await img.getAttribute('src');
+    assert.equal(url,'developer/'+channel+'.png');
+    assert.ok(await img.evaluate(i=>i.complete&&i.naturalWidth>0&&i.naturalWidth===i.naturalHeight));
+    await img.screenshot({path:path.join(output,'qr-'+name+'-'+channel+'.png')});
+    await card.click();
+    const zoom=page.locator('#supportZoom[open]');
+    await zoom.waitFor();
+    const big=zoom.locator('img');
+    assert.equal(await big.evaluate(i=>i.src),await img.evaluate(i=>i.src));
+    await big.evaluate(i=>i.decode());
+    assert.ok((await big.boundingBox()).width>(await img.boundingBox()).width);
+    await big.screenshot({path:path.join(output,'zoom-'+name+'-'+channel+'.png')});
+    if(channel==='wechat')await page.keyboard.press('Escape');
+    else await zoom.locator('.largeCode').click();
+    await zoom.waitFor({state:'hidden'});
+    assert.ok(await card.evaluate(el=>document.activeElement===el));
+  }
+  await dialog.locator('.contact').click();
+  await dialog.getByText('已复制',{exact:true}).waitFor();
+  assert.equal(await page.evaluate(()=>window.__previewCalls.filter(c=>c.action==='copy-wechat').length),1);
+}
+
 async function preferencesInteraction(page,name){
   const dialog=page.locator('#dialog[open]');
   const close=async()=>{await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'})};
@@ -408,6 +478,7 @@ async function preferencesInteraction(page,name){
     await page.keyboard.press('Escape');
   }
   await page.locator('#titlebar [data-op=settings]').click();
+  await aboutInteraction(page,dialog,name);
   await dialog.locator('[data-page=window]').click();
   const login=dialog.locator('#pref-startAtLogin');
   if(name.startsWith('mac')){
