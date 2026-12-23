@@ -1,0 +1,243 @@
+'use strict';
+
+// Run via npm run test:electron. Everything lives in a unique QA directory.
+// No desktop input, OS clipboard, system recycle bin or user library is used.
+const { app, dialog, globalShortcut, shell } = require('electron');
+const fs = require('node:fs');
+const path = require('node:path');
+const { strict: assert } = require('node:assert');
+const { setTimeout: wait } = require('node:timers/promises');
+const { execFileSync } = require('node:child_process');
+const pkg = require('../package.json');
+const base = path.resolve(__dirname, '..', 'qa-output');
+fs.mkdirSync(base, { recursive: true });
+const home = fs.mkdtempSync(path.join(base, 'electron-'));
+const root = path.join(home, '音乐');
+const cache = path.join(home, 'profile');
+const archived = path.join(home, 'removed');
+for (const folder of [root, cache, archived]) fs.mkdirSync(folder);
+app.setPath('userData', cache);
+app.setPath('sessionData', cache);
+app.setVersion(pkg.version);
+app.commandLine.appendSwitch('mute-audio');
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
+app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
+const state = {
+  prefs:{ nav:'left', autoCheck:false }, stars:[], recent:[], links:[],
+  roots:[{name:'音乐',path:root,enabled:true}],
+};
+fs.writeFileSync(path.join(cache,'library.json'), JSON.stringify(state));
+function silentAudio() {
+  const n = 8000 * 20;
+  const b = Buffer.alloc(44 + n, 128);
+  b.write('RIFF'); b.writeUInt32LE(n + 36, 4);
+  b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20);
+  b.writeUInt16LE(1, 22); b.writeUInt32LE(8000, 24); b.writeUInt32LE(8000, 28);
+  b.writeUInt16LE(1, 32); b.writeUInt16LE(8, 34); b.write('data', 36); b.writeUInt32LE(n, 40);
+  return b;
+}
+const wav = silentAudio();
+const track = n => path.join(root, String(n).padStart(4, '0') + ' 测试.wav');
+for (let i = 1; i <= 549; i++) fs.writeFileSync(track(i), wav);
+const img = path.join(root, '图像.png');
+const movie = path.join(root, '片段.mp4');
+fs.copyFileSync(path.join(__dirname,'../src/ui/icon.png'), img);
+execFileSync(require('ffmpeg-static'), [
+  '-nostdin','-v','error','-f','lavfi','-i','color=c=blue:s=320x180:r=12:d=12',
+  '-f','lavfi','-i','anullsrc=channel_layout=mono:sample_rate=22050',
+  '-shortest','-c:v','libx264','-preset','ultrafast','-c:a','aac',movie,
+], {windowsHide:true, timeout:15000});
+const drags = [], errors = [];
+globalShortcut.register = () => false;
+dialog.showMessageBox = async (_w, options) => {
+  assert.equal(options.title,'移到回收站');
+  assert.equal(path.dirname(options.detail),root);
+  return {response:1};
+};
+shell.trashItem = async file => {
+  assert.equal(path.dirname(file),root);
+  await fs.promises.rename(file, path.join(archived, path.basename(file)));
+};
+const closed = setTimeout(()=>{console.error('Electron test timed out');app.exit(2)},165000);
+app.once('browser-window-created', (_e, win)=>{
+  win.show = () => {};
+  const wc=win.webContents;
+  wc.setBackgroundThrottling(false);
+  wc.setFrameRate(60);
+  wc.setAudioMuted(true);
+  wc.on('console-message',event=>{if(event.level==='error')console.error(event.message.slice(0,250))});
+  // Exercise the real preload and IPC through to the Electron drag boundary.
+  // Never initiate a drag on the desktop running the tests.
+  wc.startDrag = payload => drags.push(payload.files || [payload.file]);
+  wc.on('render-process-gone',(_e,details)=>errors.push(details.reason));
+  wc.once('did-finish-load',async()=>{
+    try {
+      assert.equal(win.isVisible(),false);
+      await checks(wc);
+      assert.deepEqual(errors,[]);
+      console.log('PASS Electron',process.versions.electron,'Chromium',process.versions.chrome);
+      clearTimeout(closed);
+      app.exit(0);
+    }catch(e){
+      console.error(e.stack||e);
+      app.exit(1);
+    }
+  });
+});
+
+async function checks(wc){
+  const js=(body)=>wc.executeJavaScript(body,true);
+  const until=async (expr,ms=28000)=>{
+    const deadline=Date.now()+ms;
+    while(Date.now()<deadline){if(await js('Boolean('+expr+')'))return;await wait(60)}
+    throw Error('Timed out: '+expr+' '+JSON.stringify(await js("({focus:document.visibilityState,n:document.querySelectorAll('.tile').length,audio:document.querySelectorAll('.tile audio').length,types:document.querySelector('#types')?.innerText,kind:document.querySelector('#types .selected')?.dataset.kind,toast:document.querySelector('#toast')?.textContent})")));
+  };
+  await until("document.querySelectorAll('.tile').length===551");
+  assert.equal(await js("window.api.state().then(s=>s.repo)"),pkg.build.publish[0].owner+'/'+pkg.build.publish[0].repo);
+  await js("document.querySelector('[data-kind=audio]').click()");
+  await until("document.querySelectorAll('.tile').length===549");
+  await until("document.querySelector('.tile audio')?.duration===20");
+  const debug=wc.debugger;
+  debug.attach('1.3');
+  try{
+    const mouse=(type,x,y,down=false)=>debug.sendCommand('Input.dispatchMouseEvent',{
+      type, x, y, button:type==='mouseMoved'&&!down?'none':'left',
+      buttons:down?1:0,clickCount:type==='mouseMoved'?0:1,
+    });
+    const gesture=async (x,y,x2,y2)=>{
+      await mouse('mouseMoved',x,y);
+      await mouse('mousePressed',x,y,true);
+      for(let i=1;i<=8;i++)await mouse('mouseMoved',x+(x2-x)*i/8,y+(y2-y)*i/8,true);
+      await mouse('mouseReleased',x2,y2);
+      await wait(50);
+    };
+    async function nativeBox(selector,part,retries=0){
+      const {root}=await debug.sendCommand('DOM.getDocument',{depth:0});
+      const {nodeId}=await debug.sendCommand('DOM.querySelector',{nodeId:root.nodeId,selector});
+      const {node}=await debug.sendCommand('DOM.describeNode',{nodeId,depth:-1,pierce:true});
+      const walk=async n=>{
+        if(n.attributes?.includes('-webkit-media-controls-'+part)){
+          try{
+            const {model}=await debug.sendCommand('DOM.getBoxModel',{backendNodeId:n.backendNodeId});
+            const [left,top,right,,,bottom]=model.border;
+            if(right-left>5&&bottom>top)return {left,top,right,y:(bottom+top)/2};
+          }catch{}
+        }
+        for(const child of [...(n.children||[]),...(n.shadowRoots||[])]){
+          const found=await walk(child);if(found)return found;
+        }
+      };
+      const box=await walk(node);
+      if(!box&&retries>0){await wait(240);return nativeBox(selector,part,retries-1)}
+      if(!box)console.error('Control geometry',selector,part,await js("JSON.stringify([...document.querySelectorAll(':hover')].map(n=>n.nodeName))"),JSON.stringify(node).match(/-[-a-z]*controls-[-\w]+/g)?.slice(0,60));
+      assert.ok(box,selector+' has no visible native '+part);
+      return box;
+    }
+    async function sliders(selector){
+      const el='document.querySelector('+JSON.stringify(selector)+')';
+      await js(el+'.pause()');
+      const bounds=await js(el+'.getBoundingClientRect().toJSON()');
+      await mouse('mouseMoved',bounds.x+bounds.width/3,bounds.bottom-15);
+      await wait(300);
+      const timeline=await nativeBox(selector,'timeline',10);
+      await gesture(timeline.left+6,timeline.y,timeline.left+(timeline.right-timeline.left)*.75,timeline.y);
+      const time=await js(el+'.currentTime');
+      assert.ok(time>1,selector+' seek did not change currentTime');
+      const mute=await nativeBox(selector,'mute-button',10);
+      await mouse('mouseMoved',mute.left+4,mute.y);
+      await wait(90);
+      await mouse('mouseMoved',(mute.left+mute.right)/2,mute.y);
+      await wait(740);
+      const volume=await nativeBox(selector,'volume-slider',10);
+      await gesture(volume.right-6,volume.y,volume.left+10,volume.y);
+      const gain=await js(el+'.volume');
+      assert.ok(gain<0.8,selector+' native volume did not change: '+gain);
+      await gesture(volume.left+12,volume.y,volume.left-65,volume.y-90);
+      assert.equal(drags.length,0,'dragging a native control triggered an export');
+      console.log('PASS native seek + volume + out-of-bounds',selector,JSON.stringify({time,gain,drags:drags.length}));
+    }
+    await sliders('.tile audio');
+    await js("document.querySelector('[data-kind=video]').click();document.querySelector('.play-video').click()");
+    await until("document.querySelector('#stage video')?.readyState>=2");
+    await wait(200);
+    await sliders('#stage video');
+    await js("document.querySelector('#viewer').close()");
+    await wait(120);
+    await js("document.querySelector('[data-kind=audio]').click()");
+    await until("document.querySelectorAll('.tile').length===549");
+    await js("document.querySelector('#scroller').scrollTop=17500");
+    await wait(180);
+    const top=()=>js("document.querySelector('#scroller').scrollTop");
+    assert.ok((await top())>17000);
+    const onScreen=async()=>js("(()=>{const s=document.querySelector('#scroller').getBoundingClientRect();return [...document.querySelectorAll('.tile')].findIndex(t=>{const b=t.getBoundingClientRect();return b.top>s.top && b.bottom<s.bottom})})()");
+    const hit=await onScreen();
+    assert.ok(hit>180);
+    await until("document.querySelectorAll('.tile')["+hit+"].querySelector('audio')");
+    assert.ok(await js("document.querySelectorAll('.tile audio').length<80"));
+    await js("document.querySelectorAll('.tile')["+hit+"].querySelector('audio').play()");
+    await until("document.querySelector('.tile.playing')");
+    await js("window.api.trash("+JSON.stringify(track(hit+1))+")");
+    await until("document.querySelectorAll('.tile').length===548");
+    assert.equal(await top(),17500);
+    const mouseAt=await js("document.querySelector('#scroller').getBoundingClientRect().toJSON()");
+    await debug.sendCommand('Input.dispatchMouseEvent',{type:'mouseWheel',x:mouseAt.x+50,y:mouseAt.y+80,deltaX:0,deltaY:1020});
+    await until("document.querySelector('#scroller').scrollTop>18300");
+    await wait(200);
+    const before=await top(),second=await onScreen();
+    assert.ok(second>hit);
+    await until("document.querySelectorAll('.tile')["+second+"].querySelector('audio')");
+    await js("window.qaAudio=document.querySelectorAll('.tile')["+second+"].querySelector('audio');window.qaAudio.play()");
+    await until("qaAudio.currentTime>0.05");
+    await wait(1600);
+    assert.equal(await top(),before);
+    assert.ok(await js('qaAudio.isConnected&&!qaAudio.paused&&qaAudio.currentTime>1'));
+    fs.writeFileSync(track(700),wav);
+    await until("document.querySelectorAll('.tile').length===549");
+    assert.equal(await top(),before);
+    assert.ok(await js('qaAudio.isConnected&&!qaAudio.paused'));
+    await js('window.refreshLibrary()');
+    assert.equal(await top(),before);
+    assert.ok(await js('qaAudio.isConnected&&!qaAudio.paused'));
+    console.log('PASS recycle simulation, real wheel, playback, fs.watch, insert & refresh',JSON.stringify({before,after:await top(),seconds:await js('qaAudio.currentTime')}));
+    await js("document.querySelector('#startBatch').click();document.querySelector('#selectVisible').click()");
+    assert.equal(await js("document.querySelectorAll('.picked').length"),549);
+    const selected=await js("(()=>{const b=document.querySelector('#batchHandle').getBoundingClientRect();return [b.x+10,b.y+15]})()");
+    await gesture(...selected,selected[0]+42,selected[1]+15);
+    await until("document.querySelectorAll('.picked').length===549");
+    assert.equal(drags.length,1);
+    assert.equal(drags[0].length,549);
+    assert.ok(!drags[0].includes(track(hit+1))&&drags[0].includes(track(700)));
+    console.log('PASS 549 selected originals in one Electron startDrag invocation');
+    // Remove the playing file while it is off screen. All WAV fixtures
+    // have identical content, so the next file must not inherit its state.
+    const oldPath=await js("new URL(qaAudio.src).searchParams.get('path')");
+    const oldIndex=await js("Number(qaAudio.closest('.tile').dataset.index)");
+    assert.equal(path.dirname(oldPath),root);
+    await js("qaAudio.volume=0.25;document.querySelector('#scroller').scrollTop=0");
+    await until("!qaAudio.closest('.audioCover').classList.contains('nearby')");
+    await js("window.api.trash("+JSON.stringify(oldPath)+")");
+    await until("!qaAudio.isConnected && document.querySelectorAll('.tile').length===548");
+    assert.equal(await js("document.querySelector('#batchCount').innerText"),'已选 548 项');
+    await js("document.querySelector('#scroller').scrollTop="+before);
+    const successor="document.querySelectorAll('.tile')["+oldIndex+"].querySelector('audio')";
+    await until(successor+"?.readyState>=1");
+    assert.ok(await js(successor+".currentTime===0 && "+successor+".volume===1 && "+successor+".paused"));
+    console.log('PASS offscreen deletion keeps successor playback state independent');
+    await js("document.querySelector('#clearSelection').click();document.querySelector('[data-kind=all]').click()");
+    await until("document.querySelectorAll('.tile').length===550");
+    const order=await js("(()=>{const types=['asset','audio','video'];for(const t of types)document.querySelector('.tile[data-type='+t+'] .pick').click();return document.querySelector('#batchCount').innerText})()");
+    assert.equal(order,'已选 3 项');
+    const mixed=await js("(()=>{const b=document.querySelector('#batchHandle').getBoundingClientRect();return [b.x+b.width/2,b.y+15]})()");
+    await gesture(...mixed,mixed[0]+75,mixed[1]+15);
+    await wait(150);
+    assert.equal(drags.length,2);
+    assert.deepEqual(drags[1],[img,track(1),movie]);
+    fs.renameSync(movie,path.join(archived,'video.mp4'));
+    await until("document.querySelectorAll('.tile').length===549");
+    assert.equal(await js("document.querySelector('#batchCount').innerText"),'已选 2 项');
+    console.log('PASS mixed original paths, invalidation after external removal');
+  }finally{if(debug.isAttached())debug.detach()}
+}
+require('../src/main.cjs');
