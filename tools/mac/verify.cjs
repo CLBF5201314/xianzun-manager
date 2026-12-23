@@ -30,7 +30,10 @@ async function verify(){
   const media=path.join(res,'media','ffmpeg');
   run('codesign',['--verify','--deep','--strict','--verbose=2',bundle]);
   for(const file of [binary,media,path.join(res,'LibraryIndex'),path.join(res,'ClipboardBridge')]){
-    run('lipo',[file,'-verify_arch','arm64','x86_64']);
+    // Apple and LLVM lipo accept different argument orders for -verify_arch.
+    const arches=run('lipo',['-archs',file]).split(/\s+/).sort();
+    assert.deepEqual(arches,['arm64','x86_64'],file);
+    console.log('Verified',path.basename(file),arches.join(' + '));
     fs.accessSync(file,fs.constants.X_OK);
   }
   assert.ok(!fs.existsSync(path.join(res,'ClipboardBridge.exe')));

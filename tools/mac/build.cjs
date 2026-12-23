@@ -18,7 +18,7 @@ const architectures = ['arm64','x86_64'];
 function combine(inputs,file) {
   run('lipo',['-create',...inputs,'-output',file]);
   fs.chmodSync(file,0o755);
-  run('lipo',[file,'-verify_arch',...architectures]);
+  assert.deepEqual(read('lipo',['-archs',file]).split(/\s+/).sort(),architectures,file);
 }
 function helpers() {
   assert.equal(process.platform,'darwin');
