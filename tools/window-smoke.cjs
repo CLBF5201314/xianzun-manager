@@ -48,18 +48,26 @@ module.exports=async function checkWindow(wc,output){
     for(const cycle of [0,1]){
       if(native&&cycle){owner.maximize();await wait(500)}
       const before=owner.getBounds(),max=owner.isMaximized(),pin=owner.isAlwaysOnTop();
-      let bar;
-      app.once('browser-window-created',(_event,w)=>{
-        bar=w;
+      const created=[];
+      const track=(_event,w)=>{
+        created.push(w.id);
         if(!native)w.showInactive=()=>{};
         w.webContents.setBackgroundThrottling(false);
-      });
+      };
+      app.on('browser-window-created',track);
       const started=Date.now();
-      await js("document.querySelector('#foldWindow').click();document.querySelector('#foldWindow').click()");
-      await until(()=>bar&&!owner.isVisible(),'fold');
+      try{
+        await js("document.querySelector('#foldWindow').click();document.querySelector('#foldWindow').click()");
+        await until(()=>created.length&&!owner.isVisible(),'fold');
+      }finally{
+        app.off('browser-window-created',track);
+        console.log('fold events',JSON.stringify({created,owner:owner.id,windows:BrowserWindow.getAllWindows().map(w=>[w.id,w.isVisible(),w.isAlwaysOnTop(),path.basename(w.webContents.getURL())])}));
+      }
       const elapsed=Date.now()-started;
       assert.equal(BrowserWindow.getAllWindows().length,2);
-      assert.ok(!bar.isDestroyed());
+      const bar=BrowserWindow.getAllWindows().find(w=>w!==owner&&w.webContents.getURL().includes('/compact.html'));
+      assert.ok(bar&&!bar.isDestroyed());
+      assert.deepEqual(created,[bar.id]);
       console.log('compact window',JSON.stringify({native,visible:bar.isVisible(),pinned:bar.isAlwaysOnTop(),bounds:bar.getBounds(),max}));
       await until(()=>bar.isAlwaysOnTop()&&(!native||bar.isVisible()),'visible floating bar');
       assert.ok(bar.webContents.getURL().includes('/compact.html'));

@@ -55,8 +55,11 @@ test('收纳不改动主窗口，快速连点只建一条，展开和托盘恢�
   const {a,b,bars,fold,ownerOf,isFolded}=fixture();
   a.maximized=true;a.top=false;
   assert.ok(fold(a));assert.ok(!fold(a));assert.equal(bars.length,1);
+  a.emit('show');
+  assert.ok(!fold(a)&&isFolded(a)&&!bars[0].isDestroyed());
   assert.equal(a.visible,true);
   bars[0].emit('ready-to-show');assert.ok(!a.isVisible());
+  a.emit('show');assert.ok(isFolded(a));
   assert.ok(isFolded(a));assert.equal(ownerOf(bars[0]),a);
   assert.ok(fold(b));bars[1].emit('ready-to-show');
   bars[0].destroy();

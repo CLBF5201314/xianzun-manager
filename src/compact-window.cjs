@@ -54,7 +54,7 @@ function createCompactWindows({app, screen, BrowserWindow, icon, dark, show}) {
     function detach() {
       if (bars.get(owner)!==bar) return;
       bars.delete(owner);
-      owner.off('show',dismiss);
+      owner.off('show',onShown);
       owner.off('closed',dismiss);
     }
     function dismiss() {
@@ -62,7 +62,12 @@ function createCompactWindows({app, screen, BrowserWindow, icon, dark, show}) {
       detach();
       if (!bar.isDestroyed()) bar.destroy();
     }
-    owner.once('show',dismiss);
+    // macOS may deliver the main window's original show event asynchronously,
+    // after the user has already clicked fold. It does not mean "restore".
+    function onShown() {
+      if (folded && owner.isVisible()) dismiss();
+    }
+    owner.on('show',onShown);
     owner.once('closed',dismiss);
     bar.once('closed',()=>{
       detach();
@@ -82,7 +87,7 @@ function createCompactWindows({app, screen, BrowserWindow, icon, dark, show}) {
     });
     bar.loadFile(page,{hash:night?'dark':'light'}).catch(()=>{
       if (!bar.isDestroyed()) bar.destroy();
-      if (!owner.isDestroyed() && !quitting) owner.webContents.send('notice','暂时无法收纳窗口，请重试');
+      if (!owner.isDestroyed() && !quitting && !bars.has(owner)) owner.webContents.send('notice','暂时无法收纳窗口，请重试');
     });
     return true;
   }
