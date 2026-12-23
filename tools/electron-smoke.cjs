@@ -25,7 +25,7 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const state = {
-  prefs:{ nav:'left', autoCheck:false }, stars:[], recent:[], links:[],
+  prefs:{ nav:'left', autoCheck:false, showTray:false }, stars:[], recent:[], links:[],
   roots:[{name:'音乐',path:root,enabled:true}],
 };
 fs.writeFileSync(path.join(cache,'library.json'), JSON.stringify(state));
@@ -94,10 +94,13 @@ async function checks(wc){
     while(Date.now()<deadline){if(await js('Boolean('+expr+')'))return;await wait(60)}
     throw Error('Timed out: '+expr+' '+JSON.stringify(await js("({focus:document.visibilityState,n:document.querySelectorAll('.tile').length,audio:document.querySelectorAll('.tile audio').length,types:document.querySelector('#types')?.innerText,kind:document.querySelector('#types .selected')?.dataset.kind,toast:document.querySelector('#toast')?.textContent})")));
   };
-  await until("document.querySelectorAll('.tile').length===551");
+  const count=n=>"parseInt(document.querySelector('#total').textContent)==="+n;
+  const audioAt=i=>"document.querySelector('.tile[data-index=\""+i+"\"] audio')";
+  await until(count(551));
+  assert.ok(await js("document.querySelector('#grid.virtual')!==null&&document.querySelectorAll('.tile').length<100"));
   assert.equal(await js("window.api.state().then(s=>s.repo)"),pkg.build.publish[0].owner+'/'+pkg.build.publish[0].repo);
   await js("document.querySelector('[data-kind=audio]').click()");
-  await until("document.querySelectorAll('.tile').length===549");
+  await until(count(549));
   await until("document.querySelector('.tile audio')?.duration===20");
   const debug=wc.debugger;
   debug.attach('1.3');
@@ -166,20 +169,21 @@ async function checks(wc){
     await js("document.querySelector('#viewer').close()");
     await wait(120);
     await js("document.querySelector('[data-kind=audio]').click()");
-    await until("document.querySelectorAll('.tile').length===549");
+    await until(count(549));
     await js("document.querySelector('#scroller').scrollTop=17500");
     await wait(180);
     const top=()=>js("document.querySelector('#scroller').scrollTop");
     assert.ok((await top())>17000);
-    const onScreen=async()=>js("(()=>{const s=document.querySelector('#scroller').getBoundingClientRect();return [...document.querySelectorAll('.tile')].findIndex(t=>{const b=t.getBoundingClientRect();return b.top>s.top && b.bottom<s.bottom})})()");
+    const onScreen=async()=>js("(()=>{const s=document.querySelector('#scroller').getBoundingClientRect();return Number([...document.querySelectorAll('.tile')].find(t=>{const b=t.getBoundingClientRect();return b.top>s.top && b.bottom<s.bottom})?.dataset.index)})()");
+    await until("[...document.querySelectorAll('.tile')].some(el=>+el.dataset.index>180)");
     const hit=await onScreen();
     assert.ok(hit>180);
-    await until("document.querySelectorAll('.tile')["+hit+"].querySelector('audio')");
+    await until(audioAt(hit));
     assert.ok(await js("document.querySelectorAll('.tile audio').length<80"));
-    await js("document.querySelectorAll('.tile')["+hit+"].querySelector('audio').play()");
+    await js(audioAt(hit)+".play()");
     await until("document.querySelector('.tile.playing')");
     await js("window.api.trash("+JSON.stringify(track(hit+1))+")");
-    await until("document.querySelectorAll('.tile').length===548");
+    await until(count(548));
     assert.equal(await top(),17500);
     const mouseAt=await js("document.querySelector('#scroller').getBoundingClientRect().toJSON()");
     await debug.sendCommand('Input.dispatchMouseEvent',{type:'mouseWheel',x:mouseAt.x+50,y:mouseAt.y+80,deltaX:0,deltaY:1020});
@@ -187,14 +191,14 @@ async function checks(wc){
     await wait(200);
     const before=await top(),second=await onScreen();
     assert.ok(second>hit);
-    await until("document.querySelectorAll('.tile')["+second+"].querySelector('audio')");
-    await js("window.qaAudio=document.querySelectorAll('.tile')["+second+"].querySelector('audio');window.qaAudio.play()");
+    await until(audioAt(second));
+    await js("window.qaAudio="+audioAt(second)+";window.qaAudio.play()");
     await until("qaAudio.currentTime>0.05");
     await wait(1600);
     assert.equal(await top(),before);
     assert.ok(await js('qaAudio.isConnected&&!qaAudio.paused&&qaAudio.currentTime>1'));
     fs.writeFileSync(track(700),wav);
-    await until("document.querySelectorAll('.tile').length===549");
+    await until(count(549));
     assert.equal(await top(),before);
     assert.ok(await js('qaAudio.isConnected&&!qaAudio.paused'));
     await js('window.refreshLibrary()');
@@ -202,10 +206,11 @@ async function checks(wc){
     assert.ok(await js('qaAudio.isConnected&&!qaAudio.paused'));
     console.log('PASS recycle simulation, real wheel, playback, fs.watch, insert & refresh',JSON.stringify({before,after:await top(),seconds:await js('qaAudio.currentTime')}));
     await js("document.querySelector('#startBatch').click();document.querySelector('#selectVisible').click()");
-    assert.equal(await js("document.querySelectorAll('.picked').length"),549);
+    assert.equal(await js("document.querySelector('#batchCount').innerText"),'已选 549 项');
+    assert.equal(await js("document.querySelectorAll('.tile:not(.picked)').length"),0);
     const selected=await js("(()=>{const b=document.querySelector('#batchHandle').getBoundingClientRect();return [b.x+10,b.y+15]})()");
     await gesture(...selected,selected[0]+42,selected[1]+15);
-    await until("document.querySelectorAll('.picked').length===549");
+    await until("document.querySelector('#batchCount').innerText==='已选 549 项'");
     assert.equal(drags.length,1);
     assert.equal(drags[0].length,549);
     assert.ok(!drags[0].includes(track(hit+1))&&drags[0].includes(track(700)));
@@ -218,16 +223,16 @@ async function checks(wc){
     await js("qaAudio.volume=0.25;document.querySelector('#scroller').scrollTop=0");
     await until("!qaAudio.closest('.audioCover').classList.contains('nearby')");
     await js("window.api.trash("+JSON.stringify(oldPath)+")");
-    await until("!qaAudio.isConnected && document.querySelectorAll('.tile').length===548");
+    await until("!qaAudio.isConnected && "+count(548));
     assert.equal(await js("document.querySelector('#batchCount').innerText"),'已选 548 项');
     await js("document.querySelector('#scroller').scrollTop="+before);
-    const successor="document.querySelectorAll('.tile')["+oldIndex+"].querySelector('audio')";
+    const successor=audioAt(oldIndex);
     await until(successor+"?.readyState>=1");
     assert.ok(await js(successor+".currentTime===0 && "+successor+".volume===1 && "+successor+".paused"));
     console.log('PASS offscreen deletion keeps successor playback state independent');
     await js("document.querySelector('#clearSelection').click();document.querySelector('[data-kind=all]').click()");
-    await until("document.querySelectorAll('.tile').length===550");
-    const order=await js("(()=>{const types=['asset','audio','video'];for(const t of types)document.querySelector('.tile[data-type='+t+'] .pick').click();return document.querySelector('#batchCount').innerText})()");
+    await until(count(550));
+    const order=await js("(()=>{const types=['asset','audio','video'];for(const t of types){document.querySelector('#types [data-kind='+t+']').click();document.querySelector('.tile[data-type='+t+'] .pick').click()}document.querySelector('#types [data-kind=all]').click();return document.querySelector('#batchCount').innerText})()");
     assert.equal(order,'已选 3 项');
     const mixed=await js("(()=>{const b=document.querySelector('#batchHandle').getBoundingClientRect();return [b.x+b.width/2,b.y+15]})()");
     await gesture(...mixed,mixed[0]+75,mixed[1]+15);
@@ -235,7 +240,7 @@ async function checks(wc){
     assert.equal(drags.length,2);
     assert.deepEqual(drags[1],[img,track(1),movie]);
     fs.renameSync(movie,path.join(archived,'video.mp4'));
-    await until("document.querySelectorAll('.tile').length===549");
+    await until(count(549));
     assert.equal(await js("document.querySelector('#batchCount').innerText"),'已选 2 项');
     console.log('PASS mixed original paths, invalidation after external removal');
   }finally{if(debug.isAttached())debug.detach()}

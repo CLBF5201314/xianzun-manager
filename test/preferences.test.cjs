@@ -1,0 +1,202 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { EventEmitter } = require('node:events');
+const { normalizePreferences, setDesktopPreference, createLoginItem,
+  restorePlacement, createWindowManager } = require('../src/window-manager.cjs');
+const { createUpdatePolicy } = require('../src/update-policy.cjs');
+const { createUpdates, releaseDetails } = require('../src/updates.cjs');
+
+test('升级保留旧版不检查更新的选择，全新安装默认手动下载、提醒开启、关闭时退出', () => {
+  const prefs = normalizePreferences({});
+  assert.equal(prefs.autoUpdate,false);
+  assert.equal(prefs.updateReminder,true);
+  assert.equal(prefs.rememberWindow,false);
+  assert.equal(prefs.startMinimized,false);
+  assert.equal(prefs.closeBehavior,'exit');
+  assert.equal(prefs.showTray,true);
+  const old = normalizePreferences({autoCheck:false,theme:'dark',size:3});
+  assert.deepEqual([old.autoUpdate,old.updateReminder,old.theme,old.size],[false,false,'dark',3]);
+  assert.ok(!('autoCheck' in old));
+  assert.equal(normalizePreferences({showTray:false,closeBehavior:'tray'}).closeBehavior,'minimize');
+  assert.throws(()=>setDesktopPreference(prefs,'autoUpdate','true'));
+  assert.throws(()=>setDesktopPreference(prefs,'closeBehavior','invalid'));
+});
+
+test('开机自启动只在明确切换时写入，核验 Windows 实际状态，开发环境不修改启动项', () => {
+  const writes = [];
+  const exe = 'C:\\Program Files\\示例\\Manager.exe';
+  let on = false, disabled = false;
+  const app = {isPackaged:true,
+    getLoginItemSettings:o=>{
+      assert.equal(o.path,exe);
+      assert.deepEqual(o.args,[]);
+      return {openAtLogin:on,executableWillLaunchAtLogin:on&&!disabled};
+    },
+    setLoginItemSettings:o=>{on=o.openAtLogin;writes.push(o)}
+  };
+  const login = createLoginItem(app,exe,'win32');
+  assert.deepEqual(login.read(),{supported:true,enabled:false});
+  assert.equal(writes.length,0);
+  assert.equal(login.write(true).enabled,true);
+  assert.equal(login.write(false).enabled,false);
+  assert.deepEqual(writes.map(o=>o.openAtLogin),[true,false]);
+  assert.ok(writes.every(o=>o.path===exe&&o.enabled===o.openAtLogin));
+  assert.throws(()=>login.write(1));
+  disabled = true;
+  assert.throws(()=>login.write(true),/未生效/);
+  const dev = createLoginItem({...app,isPackaged:false},exe,'win32');
+  assert.deepEqual(dev.read(),{supported:false,enabled:false});
+  assert.throws(()=>dev.write(true));
+  assert.equal(writes.length,3);
+});
+
+test('恢复多显示器窗口位置与大小，屏幕拔除、坐标异常、窗口过大均可回退', () => {
+  const main = {workArea:{x:0,y:0,width:1600,height:900}};
+  const aux = {workArea:{x:-1920,y:0,width:1920,height:1080}};
+  const pos = {x:-1810,y:45,width:1220,height:635};
+  assert.deepEqual(restorePlacement(pos,[main,aux]),pos);
+  assert.equal(restorePlacement(pos,[main]),null);
+  assert.equal(restorePlacement({...pos,x:NaN},[main]),null);
+  assert.deepEqual(restorePlacement({x:30,y:-32,width:2500,height:1500},[main]),main.workArea);
+  assert.deepEqual(restorePlacement({x:1590,y:890,width:50,height:50},[main]),{x:700,y:330,width:900,height:570});
+});
+
+test('关闭到托盘、恢复窗口、启动最小化和退出安装互不冲突', () => {
+  const app = new EventEmitter(), windows = new Set();
+  const cfg = {prefs:normalizePreferences({rememberWindow:true,showTray:false,startMinimized:true})};
+  const events = [];
+  let tray, installing = false;
+  class Tray extends EventEmitter {
+    constructor(){super();tray=this}
+    setToolTip(){}
+    setContextMenu(list){this.menu=list}
+    destroy(){events.push('destroy')}
+  }
+  const w = Object.assign(new EventEmitter(),{
+    isDestroyed:()=>false, isVisible:()=>false, isFullScreen:()=>false, isMinimized:()=>false, isMaximized:()=>false,
+    getNormalBounds:()=>({x:26,y:35,width:1000,height:600}),showInactive:()=>events.push('inactive'),
+    minimize:()=>events.push('minimize'),hide:()=>events.push('hide'),show:()=>events.push('show')
+  });
+  windows.add(w);
+  const manager = createWindowManager({app,windows,cfg,Tray,active:()=>w,show:win=>win.show(),create:assert.fail,
+    screen:{getAllDisplays:()=>[{workArea:{x:0,y:0,width:1800,height:1100}}]},
+    Menu:{buildFromTemplate:x=>x},nativeImage:{createFromPath:()=>({resize:()=>1})},
+    notify:assert.fail,installing:()=>installing,save:()=>events.push('save')});
+  manager.attach(w,true);w.emit('ready-to-show');
+  assert.deepEqual(events,['inactive','minimize']);
+  const pref=(k,v)=>{setDesktopPreference(cfg.prefs,k,v);manager.changed(k)};
+  pref('closeBehavior','tray');
+  assert.equal(cfg.prefs.showTray,true);
+  const request = ()=>{let prevented=false;w.emit('close',{preventDefault:()=>{prevented=true}});return prevented};
+  assert.equal(request(),true);
+  assert.equal(events.at(-1),'hide');
+  assert.deepEqual(manager.options(true),w.getNormalBounds());
+  tray.emit('click');
+  assert.equal(events.at(-1),'show');
+  pref('showTray',false);
+  assert.equal(cfg.prefs.closeBehavior,'minimize');
+  assert.equal(events.at(-1),'destroy');
+  assert.equal(request(),true);
+  assert.equal(events.at(-1),'minimize');
+  pref('rememberWindow',false);
+  assert.equal(cfg.windowPlacement,undefined);
+  installing=true;
+  assert.equal(request(),false);
+  installing=false;
+  app.emit('before-quit');
+  assert.equal(request(),false);
+  w.emit('closed');app.emit('will-quit');
+  assert.equal(windows.size,0);
+});
+
+function updatesFixture(autoUpdate=false,updateReminder=true){
+  const api = new EventEmitter(),events=[],calls=[];
+  const cfg = {prefs:{autoUpdate,updateReminder}};
+  let now = 1000, version='2.0.0',saves=0;
+  api.checkForUpdates=async()=>{
+    calls.push('check');
+    return {isUpdateAvailable:true,updateInfo:{version,releaseNotes:'- 新版界面\n- 目录扫描'}};
+  };
+  api.downloadUpdate=async()=>{
+    calls.push('download');
+    api.emit('update-downloaded',{version});
+    return ['sample.exe'];
+  };
+  api.quitAndInstall=(...args)=>{calls.push(['install',...args])};
+  const updates = createUpdates({app:{isPackaged:true,getVersion:()=> '1.0.0'},autoUpdater:api,
+    silent:()=>cfg.prefs.autoUpdate,notify:s=>events.push(s)});
+  const policy = createUpdatePolicy({updates,cfg,clock:()=>now,save:()=>saves++});
+  return {updates,policy,cfg,calls,events,api,set:v=>{version=v},advance:ms=>{now+=ms},saved:()=>saves};
+}
+
+test('四种更新组合独立生效，静默模式只在用户选择重启后调用安装程序',async()=>{
+  for(const auto of [false,true])for(const remind of [true,false]){
+    const {updates,policy,calls,api}=updatesFixture(auto,remind);
+    const s=await policy.check();
+    assert.deepEqual(calls,auto?['check','download']:remind?['check']:[]);
+    assert.equal(s.status,auto?'ready':remind?'available':'idle');
+    assert.equal(policy.claim(s.version,s.status),remind);
+    assert.equal(policy.claim(s.version,s.status),false);
+    assert.equal(api.autoInstallOnAppQuit,false);
+    assert.equal(api.autoDownload,false);
+    if(!auto&&!remind)assert.equal((await policy.check(true)).status,'available');
+    if(auto){
+      await updates.install();
+      await updates.install();
+      assert.deepEqual(calls.at(-1),['install',true,true]);
+      assert.equal(calls.length,3);
+    }
+  }
+});
+
+test('公告在多个窗口中只领取一次，延后 24 小时并允许跳过、手动重查与新版本提示',async()=>{
+  const {policy,cfg,updates,set,advance,saved}=updatesFixture();
+  const s=await policy.check();
+  assert.equal(policy.claim('2.0.1',s.status),false);
+  assert.equal(policy.claim(s.version,s.status),true);
+  policy.release(s.version,s.status);
+  assert.equal(policy.claim(s.version,s.status),true);
+  assert.ok(policy.dismiss('later',s.version));
+  advance(24*3600000-1);
+  assert.equal(policy.claim(s.version,s.status),false);
+  advance(2);
+  assert.equal(policy.claim(s.version,s.status),true);
+  assert.ok(policy.dismiss('skip',s.version));
+  assert.equal(updates.getState().status,'idle');
+  assert.equal((await policy.check()).status,'idle');
+  assert.equal(cfg.skippedUpdate,s.version);
+  assert.equal((await policy.check(true)).status,'available');
+  assert.equal(cfg.skippedUpdate,undefined);
+  assert.ok(policy.dismiss('skip',s.version));
+  set('2.0.1');
+  assert.equal((await policy.check()).status,'available');
+  assert.equal(policy.claim('2.0.1','available'),true);
+  assert.ok(saved()>=4);
+});
+
+test('关闭后台下载会阻止尚在检查中的版本自动下载',async()=>{
+  const {policy,api,cfg,calls}=updatesFixture(true,true);
+  let resolve;
+  api.checkForUpdates=()=>new Promise(done=>{resolve=done});
+  const task=policy.check();
+  await Promise.resolve();
+  cfg.prefs.autoUpdate=false;
+  resolve({isUpdateAvailable:true,updateInfo:{version:'2.0.0'}});
+  assert.equal((await task).status,'available');
+  assert.equal(calls.length,0);
+  cfg.prefs.autoUpdate=true;
+  assert.equal((await policy.changed('autoUpdate')).status,'ready');
+  assert.deepEqual(calls,['download']);
+});
+
+test('更新说明只保留有界的纯文本、日期和包体大小',()=>{
+  const details = releaseDetails({releaseNotes:'<h2>更新</h2><ul><li>优化 <b>大文件夹</b></li>'+
+    '<li>删除重复入口</li><li>删除重复入口</li><script>alert(1)</script></ul>',
+    files:[{size:123}],releaseDate:'2026-01-23T11:00:00Z'},'2.0.0');
+  assert.deepEqual(details,{changes:['优化 大文件夹','删除重复入口'],size:123,date:'2026-01-23'});
+  const more = releaseDetails({releaseNotes:Array.from({length:20},(_,i)=>'- '+i+' '+'字'.repeat(500)).join('\n')},'2.0.0');
+  assert.equal(more.changes.length,8);
+  assert.ok(more.changes.every(s=>s.length<=260));
+});

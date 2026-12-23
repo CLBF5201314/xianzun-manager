@@ -1,6 +1,6 @@
 {
   "name": "xianzun-manager",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "private": true,
   "description": "仙尊管理器 · 本地图片、音频和视频素材库",
   "repository": "https://github.com/CLBF5201314/xianzun-manager.git",
@@ -20,7 +20,9 @@
     "build:helper": "node tools/build-clipboard.cjs",
     "predist": "npm run prepare && npm run build:helper && node tools/media-notices.cjs",
     "prepack": "npm run prepare && npm run build:helper && node tools/media-notices.cjs",
-    "prestart": "npm run build:helper"
+    "prestart": "npm run build:helper",
+    "dist:mac": "node tools/mac/build.cjs",
+    "test:mac": "electron tools/mac/smoke.cjs"
   },
   "dependencies": {
     "electron-updater": "^6.6.2"
@@ -49,7 +51,28 @@
         "nsis"
       ],
       "executableName": "XianzunManager",
-      "signAndEditExecutable": true
+      "signAndEditExecutable": true,
+      "extraResources": [
+        {
+          "from": "build/ClipboardBridge.exe",
+          "to": "ClipboardBridge.exe"
+        },
+        {
+          "from": "build/LibraryIndex.exe",
+          "to": "LibraryIndex.exe"
+        },
+        {
+          "from": "node_modules/ffmpeg-static/ffmpeg.exe",
+          "to": "media/ffmpeg.exe"
+        },
+        {
+          "from": "build/media-notices",
+          "to": "media",
+          "filter": [
+            "**/*"
+          ]
+        }
+      ]
     },
     "nsis": {
       "guid": "3ca1d2d0-bfe5-55b3-aae7-7325bc42fa30",
@@ -57,7 +80,7 @@
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
       "createDesktopShortcut": true,
-      "artifactName": "XianzunManager-Setup-${version}-x64.exe",
+      "artifactName": "XianzunManager-Windows-x64.exe",
       "deleteAppDataOnUninstall": false
     },
     "publish": [
@@ -72,22 +95,16 @@
       {
         "from": "LICENSE",
         "to": "LICENSE.xianzun.txt"
-      },
-      {
-        "from": "build/ClipboardBridge.exe",
-        "to": "ClipboardBridge.exe"
-      },
-      {
-        "from": "node_modules/ffmpeg-static/ffmpeg.exe",
-        "to": "media/ffmpeg.exe"
-      },
-      {
-        "from": "build/media-notices",
-        "to": "media",
-        "filter": [
-          "**/*"
-        ]
       }
-    ]
+    ],
+    "mac": {
+      "icon": "build/icon.icns",
+      "category": "public.app-category.productivity",
+      "identity": null,
+      "target": [
+        "dir"
+      ],
+      "hardenedRuntime": false
+    }
   }
 }

@@ -9,6 +9,7 @@ const { promisify } = require('node:util');
 const gunzip = promisify(require('node:zlib').gunzip);
 const { extOf, classify, MIME_BY_EXT: formats } = require('./formats.cjs');
 const { createConverter } = require('./media-convert.cjs');
+const { isNetwork } = require('./scan-engine.cjs');
 const layered = new Set(['psd', 'psb']);
 const webImages = new Set('png apng jpg jpeg jpe jfif gif webp bmp ico avif cur'.split(' '));
 const raw = new Set('dng crw cr2 cr3 nef nrw arw srf sr2 rw2 raf orf pef 3fr erf kdc dcr mrw x3f rwl'.split(' '));
@@ -132,7 +133,29 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
   const converter = createConverter({ cacheDir, ffmpegPath });
   const pending = new Map();
   const queue = [];
-  let running = 0, generation = 0;
+  let running = 0, generation = 0, remoteRunning = 0;
+  const remote = [];
+  function drainRemote() {
+    while (remoteRunning < 2 && remote.length) {
+      const { file, request, resolve } = remote.shift();
+      if (request?.signal?.aborted) { resolve(answer(499)); continue; }
+      remoteRunning++;
+      serve(file, 'thumb', request).catch(() => answer(500)).then(resolve).finally(() => {
+        remoteRunning--;
+        drainRemote();
+      });
+    }
+  }
+  function handle(file, mode, request) {
+    // Throttle before lstat, not just before decoding. Otherwise fast wheel
+    // scrolling can saturate every libuv I/O thread with obsolete SMB calls.
+    if (mode !== 'thumb' || !isNetwork(file)) return serve(file, mode, request);
+    return new Promise(resolve => {
+      if (remote.length >= 80) remote.shift().resolve(answer(429));
+      remote.push({ file, request, resolve });
+      drainRemote();
+    });
+  }
   function drain() {
     while (running < 3 && queue.length) {
       const job = queue.shift();
@@ -162,7 +185,7 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
     if (!nativeImage) return null;
     let image;
     // Native PNG decoding keeps transparent artwork transparent.
-    if (size <= 8 * 1024 * 1024 && /^(png|jpg|jpeg|jfif|webp|gif|bmp|ico)$/.test(ext)) {
+    if (!isNetwork(file) && size <= 8 * 1024 * 1024 && /^(png|jpg|jpeg|jfif|webp|gif|bmp|ico)$/.test(ext)) {
       try { image = nativeImage.createFromPath(file); } catch {}
     }
     if (!image || image.isEmpty()) {
@@ -217,7 +240,7 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
     try { return await task; } finally { pending.delete(key); }
   }
 
-  async function handle(file, mode, request) {
+  async function serve(file, mode, request) {
     const method = (request?.method || 'GET').toUpperCase();
     if (!['GET', 'HEAD'].includes(method)) return answer(405, null, { Allow: 'GET, HEAD' });
     if (!['original', 'thumb', 'compatible'].includes(mode)) return answer(400);
@@ -231,6 +254,7 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
       if (request?.signal?.aborted) return answer(499);
       let stat = await fsp.lstat(file);
       if (!stat.isFile()) return answer(404);
+      if (request?.signal?.aborted) return answer(499);
       let data = null;
       const converted = async target => {
         const output = await converter.convert(file, target, stat, request?.signal);
@@ -250,6 +274,7 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
         return true;
       };
       if (ext === 'svg' || ext === 'svgz') {
+        if (mode === 'thumb' && isNetwork(file) && stat.size > 2 * 1024 * 1024) return answer(413);
         if (ext === 'svgz') {
           if (stat.size > 12 * 1024 * 1024) return answer(413);
           data = await gunzip(await fsp.readFile(file), { maxOutputLength: 32 * 1024 * 1024 }).catch(() => null);
@@ -259,7 +284,8 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
         // Prefer decoded video frames over the shell's generic application icon.
         if (kind === 'video') {
           if (!await converted('thumb') && !await thumbnail()) return answer(415);
-        } else if (!await thumbnail() && !await converted('thumb') && !webImages.has(ext)) {
+        } else if (!await thumbnail() && !await converted('thumb') &&
+            (!webImages.has(ext) || isNetwork(file) && stat.size > 2 * 1024 * 1024)) {
           return answer(415);
         }
       } else if (mode === 'compatible' || (kind === 'image' && !webImages.has(ext))) {
@@ -301,7 +327,11 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
     return removed + converted;
   }
 
-  return { handle, clear, dispose: converter.dispose, clipboardPng: converter.clipboardPng };
+  function dispose() {
+    for (const job of remote.splice(0)) job.resolve(answer(499));
+    converter.dispose();
+  }
+  return { handle, clear, dispose, clipboardPng: converter.clipboardPng };
 }
 
 module.exports = { createMedia };

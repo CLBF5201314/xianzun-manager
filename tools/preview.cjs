@@ -132,7 +132,13 @@ function setupMock({ initial, data, roots }) {
   const emptyImport = async () => ({imported:[],errors:[]});
   const desktop = {
     state:async () => copy(state), scan:async () => scan(),
-    pref:async (k,v) => {state.prefs[k]=v;commit();},
+    pref:async (k,v) => {
+      if(k==='startAtLogin'){state.loginStatus={supported:true,enabled:v};commit();return copy(state.loginStatus)}
+      state.prefs[k]=v;
+      if(k==='closeBehavior'&&v==='tray')state.prefs.showTray=true;
+      if(k==='showTray'&&!v&&state.prefs.closeBehavior==='tray')state.prefs.closeBehavior='minimize';
+      commit();
+    },
     record:async (action,p) => {
       calls.push({kind:'record',action,p});
       if(action==='fav') state.stars=state.stars.includes(p)?state.stars.filter(i=>i!==p):[p,...state.stars];
@@ -141,8 +147,12 @@ function setupMock({ initial, data, roots }) {
       if(action==='recent') state.recent=[p,...state.recent.filter(i=>i!==p)];
       commit();return copy(state);
     },
-    command:async action => {
+    command:async (action,value) => {
       calls.push({kind:'command',action});
+      if(action==='claim-update')return !!state.prefs.updateReminder;
+      if(action==='skip'){state.skippedUpdate=value;commit();emit('onUpdate',{status:'idle',version:state.version});return true}
+      if(action==='later')return true;
+      if(action==='login-status')return copy(state.loginStatus);
       if (action==='pin') return (state.pinned=!state.pinned);
       if (['check','download','install'].includes(action)) return copy(state.update);
     },
@@ -173,14 +183,14 @@ function setupMock({ initial, data, roots }) {
       calls.push({kind:'pickRoots'});
       return copy(roots.filter(root=>!state.roots.some(r=>r.path===root.path)));
     },
-    setRoots:async next=>{
+    setRoots:async (next,options)=>{
       if(next.some(r=>!roots.some(allow=>allow.path===r.path))) throw Error('未知测试目录');
       calls.push({kind:'setRoots',next:copy(next)});
-      state.roots=copy(next);commit();const db=scan();emit('onIndex',db);return db;
+      state.roots=copy(next);commit();const db=scan();emit('onIndex',db);return options?.background?{background:true}:db;
     },
     import:emptyImport,paste:emptyImport,rename:noop,trash:async()=>false,
   };
-  for(const event of ['onState','onIndex','onChange','onUpdate','onNotice']) {
+  for(const event of ['onState','onIndex','onScan','onUpdate','onNotice']) {
     subs[event]=new Set();
     desktop[event]=callback=>{
       subs[event].add(callback);
@@ -188,6 +198,10 @@ function setupMock({ initial, data, roots }) {
     };
   }
   Object.defineProperty(window,'__previewCalls',{value:calls});
+  Object.defineProperty(window,'__previewIndex',{value:db=>emit('onIndex',db)});
+  Object.defineProperty(window,'__previewUpdate',{value:value=>{
+    state.update=copy(value);emit('onUpdate',value);
+  }});
   Object.defineProperty(window,'api',{value:Object.freeze(desktop)});
 }
 
@@ -245,7 +259,8 @@ async function screenshot(page,name) {
 async function preview(browser,fixtures,[name,width,height,nav,theme]) {
   const {roots,data}=fixtures;
   const empty=name==='empty';
-  const initial={roots:empty?[]:roots,stars:[],recent:[],prefs:empty?{}:{nav,theme,size:3,sort:'name-asc'},links:[],
+  const initial={roots:empty?[]:roots,stars:[],recent:[],prefs:empty?{}:{nav,theme,size:3,sort:'name-asc',updateReminder:true,autoUpdate:false},links:[],
+    loginStatus:{enabled:false,supported:true},
     formats,version,repo,globalKey:true,update:{status:'idle',message:'',version:'',percent:0,repo}};
   const errors=[],seen=new Set();
   const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:1,
@@ -302,6 +317,8 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
       assert.ok(seen.size>0&&info.decoded>0,name+' 未加载素材图');
       if(name==='light') await interaction(page,data);
       if(['light','compact','dark'].includes(name)) await batchInteraction(page,data,name);
+      if(['light','compact','dark'].includes(name)) await preferencesInteraction(page,name);
+      if(name==='dark') await largeLibrary(page);
     }
     assert.deepEqual(errors,[],name+' 渲染有错误');
   } catch (e) {
@@ -311,6 +328,133 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
   } finally {await ctx.close();}
 }
 
+async function largeLibrary(page){
+  // No files are created. A synthetic network library exercises the renderer
+  // without permitting any fixture path to leave the isolated browser.
+  const stats=await page.evaluate(()=>{
+    const root='\\\\fixture.invalid\\测试库',folders=[{path:root,root,name:'测试库',parent:''}];
+    for(let i=1;i<=1200;i++){
+      const name='分类'+String(i).padStart(4,'0');
+      folders.push({path:root+'\\'+name,root,name,parent:root});
+    }
+    const items=Array.from({length:50000},(_,i)=>{
+      const name='曲目'+String(i).padStart(5,'0')+'.wav',dir=folders[i%1200+1].path;
+      return {dir,root,name,path:dir+'\\'+name,ext:'wav',type:'audio',size:i+128,mtime:i,ctime:i,preview:'',previewSize:0,previewExt:''};
+    });
+    const start=performance.now();
+    window.__previewIndex({items,folders,errors:[]});
+    return {loadMs:Math.round(performance.now()-start),mounted:document.querySelectorAll('.tile').length,
+      tree:document.querySelectorAll('#folders .nav').length};
+  });
+  const tiles=page.locator('#grid .tile'),scroller=page.locator('#scroller');
+  assert.ok(stats.mounted>0&&stats.mounted<90&&stats.tree<260,JSON.stringify(stats));
+  await page.locator('#folders [data-op=more-folders]').click();
+  assert.ok(await page.locator('#folders .nav').count()>stats.tree);
+  await page.locator('#startBatch').click();
+  await page.locator('#grid .tile[data-index="0"] .pick').check();
+  await scroller.evaluate(s=>{s.scrollTop=s.scrollHeight});
+  const final=page.locator('#grid .tile[data-index="49999"]');
+  await final.waitFor();
+  assert.ok(await tiles.count()<90);
+  await final.locator('.pick').check();
+  assert.equal(await page.locator('#batchCount').innerText(),'已选 2 项');
+  await page.setViewportSize({width:930,height:625});
+  await scroller.evaluate(s=>{s.scrollTop=s.scrollHeight});
+  await final.waitFor();
+  assert.ok(await final.locator('.pick').isChecked());
+  await page.locator('#selectVisible').click();
+  assert.equal(await page.locator('#batchCount').innerText(),'已选 50000 项');
+  await page.fill('#query','曲目11111');
+  await page.waitForFunction(()=>document.querySelector('#total').innerText==='1 项');
+  assert.ok(await tiles.first().locator('.pick').isChecked());
+  await page.fill('#query','');
+  await page.waitForFunction(()=>document.querySelector('#total').innerText==='50000 项');
+  assert.ok(await tiles.count()<90);
+  await page.locator('#clearSelection').click();
+  assert.equal(await page.locator('#batchCount').innerText(),'已选 0 项');
+  console.log('PASS 50000 rows, 1200 folders, resize, scroll, search, restore and selection',JSON.stringify(stats));
+}
+
+async function preferencesInteraction(page,name){
+  const dialog=page.locator('#dialog[open]');
+  const close=async()=>{await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'})};
+  const noDialog=async()=>{await page.waitForTimeout(440);assert.equal(await dialog.count(),0)};
+  const state=()=>page.evaluate(()=>window.api.state());
+  for(const [type,label] of [['audio',null],['asset','预览大图'],['video','播放视频']]){
+    const tile=page.locator('.tile[data-type="'+type+'"]').first();
+    await tile.locator('[data-op=more]').click();
+    const menu=page.locator('#popover:visible');
+    await menu.waitFor();
+    assert.equal(await menu.locator('[data-op=preview]').count(),label?1:0);
+    if(label)assert.equal(await menu.locator('[data-op=preview]').innerText(),label);
+    else assert.deepEqual(await menu.locator('button').allTextContents(),['复制素材','复制文件路径','用系统应用打开','打开所在目录','收藏素材','重命名','移到回收站']);
+    await page.keyboard.press('Escape');
+    await tile.locator('.cover').click({button:'right',position:{x:40,y:48}});
+    assert.equal(await menu.locator('[data-op=preview]').count(),label?1:0);
+    await page.keyboard.press('Escape');
+  }
+  await page.locator('#titlebar [data-op=settings]').click();
+  await dialog.locator('[data-page=window]').click();
+  const login=dialog.locator('#pref-startAtLogin');
+  assert.ok(!await login.isChecked());
+  await page.mouse.move(5,100);
+  await screenshot(page,'prefs-window-'+name);
+  await login.check();assert.ok((await state()).loginStatus.enabled);
+  await login.uncheck();assert.ok(!(await state()).loginStatus.enabled);
+  await dialog.locator('#pref-startMinimized').selectOption('true');
+  await dialog.locator('#pref-rememberWindow').check();
+  await dialog.locator('#pref-closeBehavior').selectOption('tray');
+  assert.ok(await dialog.locator('#pref-showTray').isChecked());
+  await dialog.locator('#pref-showTray').uncheck();
+  assert.equal(await dialog.locator('#pref-closeBehavior').inputValue(),'minimize');
+  assert.ok((await state()).prefs.startMinimized && (await state()).prefs.rememberWindow);
+  await dialog.locator('[data-page=update]').click();
+  await page.mouse.move(5,100);
+  await page.locator('#toast').waitFor({state:'hidden'});
+  await screenshot(page,'prefs-updates-'+name);
+  assert.equal(await dialog.locator('#pref-autoUpdate').inputValue(),'false');
+  assert.equal(await dialog.locator('#pref-updateReminder').inputValue(),'true');
+  await dialog.locator('#pref-updateReminder').selectOption('false');
+  await dialog.locator('#pref-autoUpdate').selectOption('true');
+  assert.equal((await state()).prefs.updateReminder,false);
+  assert.equal((await state()).prefs.autoUpdate,true);
+  await close();
+  const info={status:'available',version:'1.3.0',size:146800640,date:'2026-12-24',message:'发现新版本 1.3.0。',
+    changes:['调整深色音频卡片的渐变配色，播放和音量控制更清晰。','新增更新公告，可选择在后台下载新版本。','支持开机自启动、最小化到托盘和记住主窗口位置。']};
+  const emit=v=>page.evaluate(s=>window.__previewUpdate(s),v);
+  await emit(info);await noDialog();
+  assert.ok(await page.locator('#updateQuick').isHidden());
+  await page.locator('#titlebar [data-op=settings]').click();
+  await dialog.locator('[data-page=update]').click();
+  await dialog.locator('#pref-updateReminder').selectOption('true');
+  await emit({...info,status:'downloading',percent:50});await close();await noDialog();
+  await page.locator('#titlebar [data-op=settings]').click();
+  await dialog.locator('[data-page=update]').click();
+  await dialog.locator('#pref-autoUpdate').selectOption('false');
+  await emit(info);await page.waitForTimeout(400);
+  assert.equal(await dialog.locator('.prefPanel').count(),1,'公告不得覆盖设置');
+  await close();
+  await page.locator('#dialog.versionDialog[open]').waitFor();
+  assert.equal(await dialog.locator('#updateAction').innerText(),'下载更新');
+  assert.equal(await dialog.locator('#updateList li').count(),3);
+  assert.ok(await page.locator('#updateQuick').isVisible());
+  await page.mouse.move(5,100);await screenshot(page,'notice-'+name);
+  await dialog.locator('#laterUpdate').click();await emit(info);await noDialog();
+  await page.locator('#updateQuick').click();
+  await emit({...info,status:'downloading',percent:65,message:'正在下载 1.3.0 · 65%'});
+  assert.equal(await dialog.locator('progress').evaluate(p=>p.value),65);
+  await emit({...info,status:'ready',percent:100,message:'新版本已下载，保存工作后可重启安装。'});
+  assert.equal(await dialog.locator('#updateAction').innerText(),'重启并安装');
+  await dialog.locator('#skipUpdate').click();await noDialog();
+  assert.ok(await page.locator('#updateQuick').isHidden());
+  await emit({...info,version:'1.3.1',status:'ready',changes:['<img src=x onerror=window.invalid=1>']});
+  await page.locator('#dialog.versionDialog[open]').waitFor();
+  assert.equal(await dialog.locator('#updateList img').count(),0);
+  assert.ok((await dialog.locator('#updateList').innerText()).includes('<img'));
+  assert.equal(await page.evaluate(()=>window.__previewCalls.filter(c=>c.action==='install').length),0);
+  await close();
+  console.log('菜单、窗口与启动、后台更新、公告延迟与跨版本提醒验证通过',name);
+}
 const cards='.card[data-id]';
 async function gesture(page,handle){
   const box=await handle.boundingBox();

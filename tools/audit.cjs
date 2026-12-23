@@ -120,13 +120,14 @@ function checkResources() {
     return sha;
   };
   const helper = compare('build/ClipboardBridge.exe', 'ClipboardBridge.exe');
+  const indexer = compare('build/LibraryIndex.exe', 'LibraryIndex.exe');
   const ffmpeg = compare('node_modules/ffmpeg-static/ffmpeg.exe', 'media/ffmpeg.exe');
   const expected = notices();
   assert.deepEqual(filesAt(path.join(resources, 'media')), ['ffmpeg.exe', ...Object.keys(expected)].sort(), '媒体资源清单不一致');
   for (const [name, bytes] of Object.entries(expected)) {
     assert.ok(fs.readFileSync(path.join(resources, 'media', name)).equals(bytes), 'FFmpeg 许可或来源说明不一致 ' + name);
   }
-  return { helper, ffmpeg, iconSizes: sizes };
+  return { helper, indexer, ffmpeg, iconSizes: sizes };
 }
 
 function checkUpdater() {
@@ -172,7 +173,7 @@ function verifyBlockmap(file) {
 
 function checkInstaller() {
   const name = pkg.build.nsis.artifactName.replace('$' + '{version}', pkg.version);
-  assert.equal(name, 'XianzunManager-Setup-' + pkg.version + '-x64.exe');
+  assert.equal(name, 'XianzunManager-Windows-x64.exe');
   const file = path.join(release, name);
   windowsBinary(file, false);
   const latest = config(path.join(release, 'latest.yml'));

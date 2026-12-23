@@ -60,3 +60,14 @@ images.forEach((image, i) => {
 });
 fs.writeFileSync(path.join(build, 'icon.ico'), Buffer.concat([header, ...images]));
 fs.writeFileSync(path.join(ui, 'icon.png'), images.at(-1));
+if (process.platform === 'darwin') {
+  const iconset = path.join(build, 'icon.iconset');
+  fs.mkdirSync(iconset, { recursive: true });
+  for (const n of [16, 32, 128, 256, 512]) {
+    for (const scale of [1,2]) {
+      const name = 'icon_' + n + 'x' + n + (scale === 2 ? '@2x' : '') + '.png';
+      fs.writeFileSync(path.join(iconset,name),icon(n*scale));
+    }
+  }
+  require('node:child_process').execFileSync('/usr/bin/iconutil', ['--convert','icns',iconset,'-o',path.join(build,'icon.icns')]);
+}

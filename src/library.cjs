@@ -125,10 +125,11 @@ function createLibrary(userDataDir) {
     return work;
   };
 
-  async function scan(roots = []) {
+  async function scan(roots = [], { signal } = {}) {
     const items = [], folders = [], errors = [];
     const queue = [], visited = new Set(), realRoots = new Set();
     for (const source of roots) {
+      signal?.throwIfAborted();
       if (!source || [false, 0, '0', 'false'].includes(source.enabled)) continue;
       const raw = typeof source === 'string' ? source : source.path;
       if (typeof raw !== 'string' || !raw.trim() || /^(?:https?:\/\/|www\.)/i.test(raw)) continue;
@@ -162,6 +163,7 @@ function createLibrary(userDataDir) {
           }
         }
         const rows = await mapLimit(media, 12, async name => {
+          signal?.throwIfAborted();
           const file = path.join(dir, name), ext = extOf(name);
           try {
             const stat = await inspect(file);
@@ -177,6 +179,7 @@ function createLibrary(userDataDir) {
     }
     let head = 0;
     while (head < queue.length) {
+      signal?.throwIfAborted();
       const dirs = queue.slice(head, head + 5);
       head += dirs.length;
       for (const result of await Promise.all(dirs.map(readDir))) {
@@ -189,9 +192,15 @@ function createLibrary(userDataDir) {
         for (const row of result.rows) items.push(row);
       }
     }
-    index = new Map();
-    for (const row of items) index.set(key(row.path), { path: row.path, preview: row.preview, root: row.root });
+    signal?.throwIfAborted();
+    adopt(items);
     return { items, folders, errors };
+  }
+
+  function adopt(items) {
+    const current = new Map();
+    for (const row of items) current.set(key(row.path), row);
+    index = current;
   }
 
   async function rename(item, newName, includePreview = true) {
@@ -262,7 +271,7 @@ function createLibrary(userDataDir) {
     return { imported, errors };
   }
 
-  return { scan: serial(scan), rename: serial(rename), importFiles: serial(importFiles) };
+  return { scan: serial(scan), adopt, rename: serial(rename), importFiles: serial(importFiles) };
 }
 
 module.exports = { createLibrary };

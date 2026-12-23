@@ -16,7 +16,9 @@
 <aside id="side"><div class="sideTop"><button class="primary" data-op="add"><i data-lucide="folder-plus"></i>添加素材库</button><button class="icon" data-op="manage" title="管理素材库"><i data-lucide="sliders-horizontal"></i></button></div>
 <nav id="quick"></nav><div class="topActions"><button class="icon" data-op="fold-top" id="foldTop" title="展开或收起下级目录"><i data-lucide="chevrons-up"></i></button></div><div class="sideCap"><span>素材库</span><button data-op="fold" class="icon" id="fold" title="展开或收起所有目录"><i data-lucide="chevrons-up-down"></i></button></div>
 <div class="folderSearch"><i data-lucide="search"></i><input placeholder="搜索文件夹" id="folderQuery" type="search" aria-label="搜索文件夹"></div>
-<div id="folders"></div><div class="footTools"><button data-op="keys"><i data-lucide="keyboard"></i>快捷键</button><button data-op="manage" title="管理素材库"><i data-lucide="sliders-horizontal"></i>管理</button></div><div id="grip"></div></aside>
+<div id="folders"></div>
+<button id="updateQuick" data-op="updates" hidden><i data-lucide="circle-arrow-down"></i><span id="quickUpdateText">发现新版本</span><small id="quickUpdateVersion"></small></button>
+<div class="footTools"><button data-op="keys"><i data-lucide="keyboard"></i>快捷键</button><button data-op="manage" title="管理素材库"><i data-lucide="sliders-horizontal"></i>管理</button></div><div id="grip"></div></aside>
 <main>
 <div id="heading"><div class="heading-name"><div class="page-title"><h1 id="name">全部素材</h1><span id="total"></span></div><div id="crumb"></div></div>
 <div class="ops" id="normalOps">
@@ -37,7 +39,7 @@
 <i data-lucide="grid-2x2"></i><input type="range" min="1" max="9" step="1" id="size" aria-label="卡片大小" title="卡片大小 · Ctrl + 滚轮"><button class="icon" data-op="settings" title="布局和显示设置"><i data-lucide="columns-3"></i></button>
 </div>
 <div id="scroller" tabindex="-1"><div id="grid"></div><div id="empty" hidden></div></div>
-<div class="statusbar"><span id="status"></span><button id="errorInfo" hidden data-op="errors">查看扫描提示</button><span class="space"></span><span id="statusTip">单击复制　·　拖出文件　·　空格预览　·　D 收藏</span><button data-op="clear" hidden id="clearRecords">清空记录</button></div>
+<div class="statusbar"><span id="status"></span><button id="errorInfo" hidden data-op="errors">查看扫描提示</button><span class="space"></span><span id="scanStatus" hidden><span id="scanLabel" role="status"></span><button data-op="stop-scan">停止扫描</button></span><span id="statusTip">单击复制　·　拖出文件　·　空格预览　·　D 收藏</span><button data-op="clear" hidden id="clearRecords">清空记录</button></div>
 </main></div>
 <dialog id="dialog"></dialog><dialog id="viewer"><div id="viewerHead"></div><div id="stage"></div><div id="viewerFoot"></div></dialog>
 <div id="popover" hidden></div><div id="toast" role="status" hidden></div>
