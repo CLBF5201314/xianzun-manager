@@ -99,6 +99,7 @@ async function checks(wc){
   await until(count(551));
   assert.ok(await js("document.querySelector('#grid.virtual')!==null&&document.querySelectorAll('.tile').length<100"));
   assert.equal(await js("window.api.state().then(s=>s.repo)"),pkg.build.publish[0].owner+'/'+pkg.build.publish[0].repo);
+  await require('./edit-menu-smoke.cjs')(wc);
   await js("document.querySelector('[data-kind=audio]').click()");
   await until(count(549));
   await until("document.querySelector('.tile audio')?.duration===20");

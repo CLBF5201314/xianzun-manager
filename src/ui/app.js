@@ -624,6 +624,12 @@ $('batchHandle').addEventListener('dragstart',e=>{
  exportDrag(e)
 });
 grid.addEventListener('contextmenu',e=>{const r=entry(e.target);if(r){e.preventDefault();more(r,e.clientX,e.clientY)}});
+document.addEventListener('contextmenu',e=>{
+ if(e.target.matches('input[type="search"],input[type="text"],textarea')){
+  if(!pop.hidden)closePop();
+  playback.close()
+ }
+});
 function syncStars(){
  for(const el of qa('.tile',grid)){const r=entry(el);if(!r)continue;const b=qs('.star',el);b.classList.toggle('faved',starSet.has(r.path));b.title=starSet.has(r.path)?'取消收藏 · D':'收藏 · D'}
  if(viewerItem)qs('[data-op=fav]',view)?.classList.toggle('heart',starSet.has(viewerItem.path))

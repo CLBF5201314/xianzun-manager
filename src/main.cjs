@@ -7,6 +7,7 @@ const helperPath=name=>path.join(app.isPackaged?process.resourcesPath:path.resol
 const {createWindowManager,createLoginItem,setDesktopPreference,normalizePreferences}=require('./window-manager.cjs');
 const {createUpdatePolicy}=require('./update-policy.cjs');
 const {createPlaybackSession}=require('./playback-session.cjs');
+const {attachEditMenu,hasEditMenu}=require('./edit-menu.cjs');
 const {createCompactWindows}=require('./compact-window.cjs');
 const {createCatalog}=require('./catalog.cjs');
 const {Worker}=require('node:worker_threads');
@@ -42,6 +43,7 @@ function newWindow(startup=false){
  // is in the tray. Re-offer the current state without polling the network.
  const offer=()=>{if(!w.isDestroyed()&&!w.webContents.isLoadingMainFrame())w.webContents.send('update',updates.getState())};
  for(const event of ['show','restore','focus'])w.on(event,offer);
+ attachEditMenu(w,Menu,validPage,offer);
  desktop.attach(w,startup);w.loadFile(indexFile);return w;
 }
 function active(){return compact?.ownerOf(BrowserWindow.getFocusedWindow())||[...wins][0]}
@@ -154,6 +156,7 @@ function register(){
   if(key==='download')return updates.download();
   if(key==='install')return updates.install();
   if(key==='claim-update'){
+   if(hasEditMenu(w))return false;
    const candidates=[...wins].filter(v=>!v.isDestroyed()&&v.isVisible()&&!v.isMinimized()&&!compact.isFolded(v));
    return (candidates.find(v=>v.isFocused())||candidates[0])===w&&policy.claim(value,status)
   }

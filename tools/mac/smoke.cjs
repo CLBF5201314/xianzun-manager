@@ -48,6 +48,7 @@ app.once('browser-window-created',(_event,w)=>{
     try{
       await until("document.querySelectorAll('.tile').length===3");
       assert.ok(await js("document.documentElement.classList.contains('mac')"));
+      await require('../edit-menu-smoke.cjs')(wc);
       await until("document.querySelector('.tile[data-type=asset] img')?.naturalWidth>0");
       await until("document.querySelector('.tile[data-type=video] img')?.naturalWidth>0");
       await js("document.querySelector('.tile audio').play()");
