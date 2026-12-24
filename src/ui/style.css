@@ -163,10 +163,10 @@ dialog{border:1px solid var(--line);border-radius:18px;box-shadow:0 22px 70px #0
 .prefLine b{font-weight:500}.prefLine label{cursor:pointer}
 .prefLine small,.versionRow small{display:block;line-height:1.6;margin-top:3px;color:var(--muted)}
 .prefLine select{width:172px;flex:none;height:34px;font:inherit;border-radius:8px;border:1px solid var(--line);padding:0 9px;background-color:var(--bg);cursor:pointer}
-.prefLine .switch{appearance:none;border:none;box-shadow:inset 0 0 0 1px var(--line);padding:0;margin:0;flex:none;width:38px;height:22px;border-radius:14px;cursor:pointer;background:color-mix(in srgb,var(--muted) 34%,var(--panel));transition:background .14s}
-.prefLine .switch:before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:white;box-shadow:0 1px 3px #10153030;transform:translateX(3px);transition:transform .14s}
+.prefLine .switch{appearance:none;position:relative;border:none;box-shadow:inset 0 0 0 1px var(--line);padding:0;margin:0;flex:none;width:38px;height:22px;border-radius:14px;cursor:pointer;background:color-mix(in srgb,var(--muted) 34%,var(--panel));transition:background .14s}
+.prefLine .switch:before{content:"";position:absolute;inset:2px auto 2px 2px;aspect-ratio:1;border-radius:50%;background:white;box-shadow:0 1px 3px #10153030;transition:transform .14s}
 .prefLine .switch:checked{background:var(--primary)}
-.prefLine .switch:checked:before{transform:translateX(19px)}
+.prefLine .switch:checked:before{transform:translateX(16px)}
 .prefLine .switch:disabled{opacity:.5;cursor:default}
 .prefPanel details,.prefInfo{margin:12px 0 2px}
 .prefInfo,#updateHint{font-size:12px;line-height:1.65;color:var(--muted)}

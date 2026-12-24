@@ -108,8 +108,28 @@ async function verify(){
     let count=0;
     for(let i=0;i<45&&count!==2;i++){await wait(200);count=await evaluate("document.querySelectorAll('.tile').length")}
     assert.equal(count,2,'packaged directory watcher');
+    for(let i=0;i<60;i++)fs.copyFileSync(file,path.join(library,'测试'+i+'.wav'));
+    for(let i=0;i<65&&count!==62;i++){await wait(200);count=await evaluate("document.querySelectorAll('.tile').length")}
+    assert.equal(count,62,'packaged scrolling fixture');
+    const positions=await evaluate('('+function(){
+      const s=document.getElementById('scroller');
+      s.scrollTop=943;
+      const first=s.scrollTop;
+      document.querySelector('#folders [data-route]').click();
+      const start=s.scrollTop;
+      s.scrollTop=411;
+      const second=s.scrollTop;
+      document.querySelector('[data-op=back]').click();
+      const back=s.scrollTop;
+      document.querySelector('[data-op=forward]').click();
+      return {first,start,second,back,forward:s.scrollTop};
+    }.toString()+')()');
+    assert.ok(positions.first>positions.second&&positions.second>0);
+    assert.equal(positions.start,0);
+    assert.equal(positions.first,positions.back);
+    assert.equal(positions.second,positions.forward);
     console.log(JSON.stringify({verified:true,arch:process.arch,version:pkg.version,
-      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,about}));
+      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,about,positions}));
   }finally{
     socket?.close();
     if(child.exitCode===null)child.kill('SIGTERM');

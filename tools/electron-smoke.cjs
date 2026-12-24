@@ -236,6 +236,10 @@ async function checks(wc){
     console.log('PASS offscreen deletion keeps successor playback state independent');
     await js("document.querySelector('#clearSelection').click();document.querySelector('[data-kind=all]').click()");
     await until(count(550));
+    await js("document.querySelector('#types [data-kind=audio]').click()");
+    assert.equal(await top(),before,'切回音频应恢复原来的位置');
+    await js("document.querySelector('#scroller').scrollTop=0");
+    await until("document.querySelector('.tile[data-index=\"0\"]')");
     const order=await js("(()=>{const types=['asset','audio','video'];for(const t of types){document.querySelector('#types [data-kind='+t+']').click();document.querySelector('.tile[data-type='+t+'] .pick').click()}document.querySelector('#types [data-kind=all]').click();return document.querySelector('#batchCount').innerText})()");
     assert.equal(order,'已选 3 项');
     const mixed=await js("(()=>{const b=document.querySelector('#batchHandle').getBoundingClientRect();return [b.x+b.width/2,b.y+15]})()");
@@ -247,6 +251,19 @@ async function checks(wc){
     await until(count(549));
     assert.equal(await js("document.querySelector('#batchCount').innerText"),'已选 2 项');
     console.log('PASS mixed original paths, invalidation after external removal');
+    await js("document.querySelector('[data-op=end-batch]').click();document.querySelector('#scroller').scrollTop=7890");
+    const allTop=await top();
+    assert.ok(allTop>7000);
+    await js("document.querySelector('#folders [data-route]').click()");
+    assert.equal(await top(),0);
+    await js("document.querySelector('#scroller').scrollTop=4321");
+    const folderTop=await top();
+    await js("document.querySelector('[data-op=back]').click()");
+    assert.equal(await top(),allTop);
+    await js("document.querySelector('[data-op=forward]').click()");
+    await wait(150);
+    assert.equal(await top(),folderTop);
+    console.log('PASS Electron independent all / folder positions, back and forward',allTop,folderTop);
   }finally{if(debug.isAttached())debug.detach()}
 }
 require('../src/main.cjs');

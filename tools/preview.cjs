@@ -202,6 +202,9 @@ function setupMock({ initial, data, roots }) {
   }
   Object.defineProperty(window,'__previewCalls',{value:calls});
   Object.defineProperty(window,'__previewIndex',{value:db=>emit('onIndex',db)});
+  Object.defineProperty(window,'__previewRecords',{value:(stars,recent)=>{
+    state.stars=stars;state.recent=recent;commit();
+  }});
   Object.defineProperty(window,'__previewUpdate',{value:value=>{
     state.update=copy(value);emit('onUpdate',value);
   }});
@@ -356,6 +359,7 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
         await preferencesInteraction(page,name);
       }
       if(name==='dark') await largeLibrary(page);
+      if(['light','compact','mac-compact','top','right'].includes(name)) await navigationMemory(page,name);
     }
     assert.deepEqual(errors,[],name+' 渲染有错误');
   } catch (e) {
@@ -363,6 +367,110 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
     console.error(name,e.stack,errors);
     throw e;
   } finally {await ctx.close();}
+}
+
+async function navigationMemory(page,name){
+  // The fixture is a list of names only. No network share is mounted.
+  function index(){
+    const root='\\\\fixture.invalid\\浏览定位测试',folders=[{path:root,name:'浏览定位测试',root,parent:''}],items=[];
+    for(const [name,count] of [['古风',62],['搞笑',32],['长列表',2000]]){
+      const dir=root+'\\'+name;
+      folders.push({name,path:dir,parent:root,root});
+      for(let i=0;i<count;i++){
+        const title=name+'-'+String(i).padStart(4,'0')+'.wav';
+        items.push({dir,root,path:dir+'\\'+title,name:title,type:'audio',ext:'wav',size:i+1,mtime:i,ctime:i});
+      }
+    }
+    window.__previewIndex({items,folders,errors:[]});
+    window.__previewRecords(items.slice(0,100).map(r=>r.path),items.slice(27,200).map(r=>r.path));
+    window.fixtureIndex={items,folders,errors:[]};
+  }
+  const settle=()=>page.evaluate(()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+  const list=page.locator('#scroller'),top=()=>list.evaluate(s=>s.scrollTop);
+  const go=async label=>{
+    await page.locator('#quick,#folders').getByText(label,{exact:true}).first().click();
+    await settle();
+  };
+  const scroll=async y=>{
+    await list.evaluate((s,y)=>{s.scrollTop=y},y);await settle();
+    const n=await top();assert.ok(n>0);return n;
+  };
+  const at=async y=>{await settle();assert.equal(await top(),y,name+' '+await page.locator('#name').innerText())};
+  const kind=type=>page.locator('#types [data-kind='+type+']').click();
+  await page.evaluate(index);
+  await go('全部素材');await kind('all');
+  const all=await scroll(7123);
+  await go('浏览定位测试');await go('古风');await at(0);
+  const a=await scroll(1327);
+  await go('搞笑');await at(0);
+  const b=await scroll(455);
+  await go('古风');await at(a);
+  await page.locator('[data-op=back]').click();await at(b);
+  await page.locator('[data-op=forward]').click();await at(a);
+  await go('古风');await at(a);
+  await kind('audio');await at(0);
+  const audio=await scroll(573);
+  await go('搞笑');await at(b);
+  await go('古风');await at(audio);
+  assert.equal(await page.locator('#types .selected').getAttribute('data-kind'),'audio');
+  await kind('all');await at(a);
+  const bottom=await scroll(1e7);
+  await go('长列表');const deep=await scroll(33077);
+  await go('古风');await at(bottom);
+  await go('长列表');await at(deep);
+  await page.locator('#scope').selectOption('here');
+  await page.fill('#query','长列表-00');
+  await page.waitForFunction(()=>document.querySelector('#total').textContent==='100 项');
+  await at(0);
+  const result=await scroll(882);
+  await page.fill('#query','');await page.waitForFunction(()=>document.querySelector('#name').textContent==='长列表');
+  await at(deep);
+  await page.fill('#query','长列表-00');
+  await page.waitForFunction(()=>document.querySelector('#total').textContent==='100 项');
+  await at(result);
+  // Click before the debounce expires. Old input must not reset the new page.
+  await page.evaluate(()=>{
+    const q=document.querySelector('#query');q.value='不会命中';q.dispatchEvent(new Event('input',{bubbles:true}));
+    document.querySelector('#quick [data-route=fav]').click();
+  });
+  await page.waitForTimeout(130);await at(0);
+  const fav=await scroll(987);
+  await go('最近使用');const recent=await scroll(1789);
+  await go('全部素材');await at(all);
+  await go('我的收藏');await at(fav);
+  await go('最近使用');await at(recent);
+  await go('浏览定位测试');await go('长列表');await at(deep);
+  if(name==='light'){
+    const firstVisible=()=>list.evaluate(s=>{
+      const y=s.getBoundingClientRect().top;
+      return [...s.querySelectorAll('.tile')].find(t=>t.getBoundingClientRect().bottom>y+1).title;
+    });
+    const first=await firstVisible();
+    await go('搞笑');
+    await page.setViewportSize({width:940,height:620});await settle();
+    await page.evaluate(()=>{
+      const db=window.fixtureIndex,source=db.items.at(-1);
+      for(let i=0;i<12;i++)db.items.unshift({...source,name:'000'+i+'.wav',path:source.dir+'\\000'+i+'.wav'});
+      window.__previewIndex(db);
+    });
+    await go('长列表');
+    assert.ok(await list.evaluate((s,title)=>{
+      const r=s.getBoundingClientRect();
+      return [...s.querySelectorAll('.tile')].some(t=>t.title===title&&t.getBoundingClientRect().bottom>r.top&&t.getBoundingClientRect().top<r.bottom);
+    },first),'窗口和内容变化后应找回原来的素材');
+    const saved=await top();
+    const other=await page.context().newPage();
+    try{
+      await other.goto(origin+'/index.html');await other.locator('.tile').first().waitFor();
+      await other.evaluate(index);
+      await other.locator('#folders').getByText('长列表',{exact:true}).first().click();
+      assert.equal(await other.locator('#scroller').evaluate(s=>s.scrollTop),0,'新窗口不继承旧窗口的位置');
+    }finally{await other.close()}
+    await at(saved);
+    await go('搞笑');await scroll(149);await go('长列表');await at(saved);
+    await list.evaluate(s=>s.scrollTop=0);await go('搞笑');await at(149);await go('长列表');await at(0);
+  }
+  console.log('PASS per-window navigation, folders, filters, history, search and quick pages',name);
 }
 
 async function largeLibrary(page){
@@ -406,6 +514,8 @@ async function largeLibrary(page){
   assert.ok(await tiles.first().locator('.pick').isChecked());
   await page.fill('#query','');
   await page.waitForFunction(()=>document.querySelector('#total').innerText==='50000 项');
+  await final.waitFor();
+  assert.ok(await scroller.evaluate(s=>s.scrollHeight-s.scrollTop-s.clientHeight<=1),'清空搜索后应回到最后一行');
   assert.ok(await tiles.count()<90);
   await page.locator('#clearSelection').click();
   assert.equal(await page.locator('#batchCount').innerText(),'已选 0 项');
@@ -490,6 +600,14 @@ async function preferencesInteraction(page,name){
   assert.ok(!await login.isChecked());
   await page.mouse.move(5,100);
   await screenshot(page,'prefs-window-'+name);
+  const switches=await dialog.locator('.switch').evaluateAll(nodes=>nodes.map(input=>{
+    const dot=getComputedStyle(input,'::before');
+    return [parseFloat(dot.top),parseFloat(dot.bottom),parseFloat(dot.width),parseFloat(dot.height),input.clientHeight];
+  }));
+  assert.equal(switches.length,3);
+  for(const [top,bottom,w,h,track] of switches){
+    assert.ok(top>0&&top===bottom&&top+bottom+h===track&&w===h&&h>=18,'开关圆点应饱满且上下居中');
+  }
   await login.check();assert.ok((await state()).loginStatus.enabled);
   await login.uncheck();assert.ok(!(await state()).loginStatus.enabled);
   await dialog.locator('#pref-startMinimized').selectOption('true');

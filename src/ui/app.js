@@ -29,6 +29,34 @@ let savingRoots=false,copyingBatch=false,scanId=0,cancelledScan=0,importAfterSca
 let metrics=null,virtual=false,frame=0,band='',folderLimit=240;
 let byFolder=new Map(),childMap=new Map(),counts=new Map(),starSet=new Set(),itemsByPath=new Map(),busyFilter=false;
 const selection=new Set(),scroller=$('scroller');
+// Owned by this renderer only. Capture the rendered view, since inputs can
+// already contain a different folder, filter or a pending search string.
+const pagePositions=new Map(),searchPositions=new Map(),pageKinds=new Map();
+let displayedView=null;
+function rememberPosition(){
+ if(!displayedView||!metrics||!visible.length)return;
+ const {store,key}=displayedView,{columns,stride}=metrics;
+ const top=scroller.scrollTop;
+ store.delete(key);
+ if(top<=0)return;
+ const row=Math.floor(top/stride),index=Math.min(row*columns,visible.length-1);
+ store.set(key,{top,index,path:visible[index].path,columns,stride,fraction:top/stride-row,
+  bottom:scroller.scrollHeight-scroller.clientHeight-top<=1,count:visible.length});
+ // A long sequence of typed searches must not displace folder positions.
+ if(store===searchPositions&&store.size>80)store.delete(store.keys().next().value)
+}
+function positionFor(rows,place){
+ if(!place||!metrics||!rows.length)return 0;
+ const {columns,stride}=metrics;
+ if(place.bottom&&place.count===rows.length)return Math.ceil(rows.length/columns)*stride;
+ let i=place.index;
+ if(rows[i]?.path!==place.path){
+  const moved=rows.findIndex(r=>r.path===place.path);
+  i=moved<0?Math.min(i,rows.length-1):moved
+ }
+ if(i===place.index&&columns===place.columns&&stride===place.stride)return place.top;
+ return (Math.floor(i/columns)+place.fraction)*stride
+}
 let batching=false,rangeStart=null,dragged=false;
 const singleTip=$('statusTip').textContent;
 
@@ -127,7 +155,7 @@ function layout(){
 function route(id,back=false){if(!navs[id]&&!byFolder.has(id))id='all';if(!back&&now!==id){order.splice(pos+1);order.push(id);pos++}now=id;
  if(prefs.nav==='top')$('folderQuery').value='';
  if(byFolder.has(id)){topFolded=false;selectedRoot=id;for(let r=byFolder.get(id);r;r=byFolder.get(r.parent))expanded.add(r.path)}
- $('query').value='';kind='all';render();$('scroller').scrollTop=0}
+ $('query').value='';kind=pageKinds.get(id)||'all';render(true)}
 function listFor(id){if(id==='all')return db.items;if(id==='fav')return state.stars.map(p=>itemsByPath.get(p)).filter(Boolean);if(id==='recent')return state.recent.map(p=>itemsByPath.get(p)).filter(Boolean);
  const root=byFolder.get(id)?.root;
  const prefix=id.replace(/[\\/]$/,'')+'\\';return db.items.filter(r=>r.root===root&&(r.dir===id||r.dir.startsWith(prefix)||r.dir.startsWith(id+'/')))}
@@ -232,9 +260,18 @@ async function refreshLibrary(force=false,initial=false){
  return !cancelledScan||cancelledScan!==scanId
 }
 window.refreshLibrary=refreshLibrary;
-function render(preserve=false){tree();filter(preserve)}
-function filter(preserve=false){
+function render(preserve=false){filter(preserve,true)}
+function filter(preserve=false,rebuildTree=false){
+ clearTimeout(busyFilter);
  const q=$('query').value.trim().toLowerCase(),all=q&&prefs.scope==='all';let rows=listFor(all?'all':now);
+ if(!q&&displayedView?.query)kind=pageKinds.get(now)||'all';
+ if(!q){if(kind==='all')pageKinds.delete(now);else pageKinds.set(now,kind)}
+ const store=q?searchPositions:pagePositions;
+ const key=JSON.stringify([all?'global':now,kind,q]);
+ preserve=preserve&&displayedView?.key===key;
+ if(!preserve)rememberPosition();
+ displayedView={key,store,query:q};
+ if(rebuildTree)tree();
  if(q)rows=rows.filter(r=>r.name.toLowerCase().includes(q));
  const count={all:rows.length,asset:0,video:0,audio:0};rows.forEach(r=>count[r.type]++);
  const name=byFolder.get(now)?.name||navs[now]?.[0]||'全部素材';
@@ -249,8 +286,9 @@ function filter(preserve=false){
  const previous=visible;
  visible=rows;
  current=preserve&&current?itemsByPath.get(current.path):null;
- if((rows.length>120||db.partial&&rows.length>40||virtual&&preserve&&rows.length)&&metrics)windowGrid(previous,q,preserve&&grid.dataset.query===q);
- else if(virtual||!preserve||!previous.length||!rows.length||!grid.childElementCount||grid.dataset.query!==q)paint(q);
+ const target=preserve?0:positionFor(rows,store.get(key));
+ if((rows.length>120||db.partial&&rows.length>40||virtual&&preserve&&rows.length)&&metrics)windowGrid(previous,q,preserve,target);
+ else if(virtual||!preserve||!previous.length||!rows.length||!grid.childElementCount)paint(q,target);
  else reconcile(previous,q);
  $('status').textContent=rows.length.toLocaleString()+' 项　·　'+fmt(rows.reduce((n,r)=>n+r.size,0));
  $('errorInfo').hidden=!db.errors.length;updateBatchBar();
@@ -359,7 +397,7 @@ function discardCard(el,remember){
  }
  el.remove()
 }
-function windowGrid(previous,q,preserve){
+function windowGrid(previous,q,preserve,target){
  ++paintId;band='';
  const top=scroller.scrollTop,{columns,stride}=metrics;
  let offset=0;
@@ -382,7 +420,7 @@ function windowGrid(previous,q,preserve){
   }
  }
  virtual=true;grid.classList.add('virtual');grid.dataset.query=q;$('empty').hidden=true;
- sizeVirtual();scroller.scrollTop=preserve?top+offset:0;drawVirtual(true)
+ sizeVirtual();scroller.scrollTop=preserve?top+offset:target;drawVirtual(true)
 }
 function drawVirtual(force=false){
  if(!virtual)return;
@@ -429,7 +467,7 @@ function scheduleGrid(){
  if(!virtual||frame)return;
  frame=requestAnimationFrame(()=>{frame=0;drawVirtual()})
 }
-function paint(q){
+function paint(q,target){
  virtual=false;band='';grid.classList.remove('virtual');grid.style.height='';
  grid.dataset.query=q;
  const pid=++paintId;probeAudio.disconnect();probeRemote.disconnect();silence(true);audioPositions.clear();grid.replaceChildren();$('empty').hidden=!!visible.length;
@@ -442,11 +480,15 @@ function paint(q){
  let i=0;
  function append(){
   if(pid!==paintId)return;
-  const end=Math.min(i+60,visible.length);
+  // A restored viewport can extend beyond the first batch. Mount enough
+  // rows before assigning scrollTop so Chromium cannot clamp it to row 60.
+  const needed=!i&&target&&metrics?(Math.ceil((target+scroller.clientHeight)/metrics.stride)+1)*metrics.columns:0;
+  const end=Math.min(Math.max(i+60,needed),visible.length);
   grid.append(createTiles(i,end,q));i=end;
   if(i<visible.length)requestAnimationFrame(append)
  }
- append()
+ append();
+ scroller.scrollTop=target
 }
 // Background scans often repeat the index sent immediately after a removal.
 // Retain unchanged nodes and their media state. Never empty the scroller while
@@ -974,7 +1016,7 @@ document.addEventListener('click',async e=>{
  if(el?.dataset.win){const x=await api.command(el.dataset.win);if(el.id==='pin'){el.classList.toggle('on',!!x);toast(x?'窗口已置顶':'已取消置顶')}return}
  if(el?.dataset.route){const id=el.dataset.route;if(e.target.closest('.arrow')&&childMap.get(id)?.length){if(expanded.has(id))expanded.delete(id);else expanded.add(id);tree();return}route(id);return}
  if(el?.dataset.site!==undefined){await api.link('open',state.links[+el.dataset.site].url);return}
- if(el?.dataset.kind){kind=el.dataset.kind;filter();$('scroller').scrollTop=0;return}
+ if(el?.dataset.kind){kind=el.dataset.kind;filter(true);return}
  if(op){try{await perform(op,r,el)}catch(err){error(err)}return}
  if(card&&e.target.matches('.pick'))return toggleItem(card,e.shiftKey);
  if(card&&e.target.closest('.fileHandle')){
@@ -987,7 +1029,7 @@ document.addEventListener('input',e=>{
  const parent=e.target.closest('[data-root]');if(parent){const r=pendingRoots[Number(parent.dataset.root)];if(e.target.type==='text')r.name=e.target.value;else r.enabled=e.target.checked}
  if(e.target.id==='size'){$('size').title=e.target.value;setPref('size',Number(e.target.value))}
  if(e.target.id==='folderQuery'){folderLimit=240;tree()}
- if(e.target.id==='query'){clearTimeout(busyFilter);busyFilter=setTimeout(()=>{filter();$('scroller').scrollTop=0},90)}
+ if(e.target.id==='query'){clearTimeout(busyFilter);busyFilter=setTimeout(()=>filter(),90)}
 });
 document.addEventListener('change',async e=>{
  const el=e.target,k=el.dataset.pref||(['sort','scope'].includes(el.id)?el.id:null);if(!k)return;
