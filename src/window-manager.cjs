@@ -2,9 +2,18 @@
 
 const boolKeys = new Set(['showTray', 'startMinimized', 'rememberWindow', 'autoUpdate', 'updateReminder']);
 const closeModes = new Set(['exit', 'minimize', 'tray']);
+const navModes = new Set(['left', 'top', 'right']);
+const lightSkins = new Set(['original', 'mint', 'peach', 'butter']);
+const darkSkins = new Set(['sky', 'ice', 'sunset', 'twilight']);
 
 function normalizePreferences(saved) {
   const p = { ...saved };
+  // Start new and pre-1.2.4 profiles on the left. A normal preferences
+  // save records the migration together with any later manual choice.
+  if (p.leftSidebarDefaultApplied !== true || !navModes.has(p.nav)) p.nav = 'left';
+  p.leftSidebarDefaultApplied = true;
+  if (!lightSkins.has(p.lightAudioSkin)) p.lightAudioSkin = 'original';
+  if (!darkSkins.has(p.darkAudioSkin)) p.darkAudioSkin = 'ice';
   // Respect the 1.2.0 opt-out. Never turn background downloads on during migration.
   if (typeof p.updateReminder !== 'boolean') p.updateReminder = p.autoCheck !== false;
   delete p.autoCheck;
@@ -15,7 +24,11 @@ function normalizePreferences(saved) {
 }
 
 function setDesktopPreference(p, key, value) {
-  if (key === 'closeBehavior') {
+  if (key === 'lightAudioSkin' || key === 'darkAudioSkin') {
+    if (!(key === 'lightAudioSkin' ? lightSkins : darkSkins).has(value)) throw Error('请选择当前外观的音频卡片皮肤');
+  } else if (key === 'nav') {
+    if (!navModes.has(value)) throw Error('请选择有效的素材库位置');
+  } else if (key === 'closeBehavior') {
     if (!closeModes.has(value)) throw Error('请选择支持的关闭行为');
     if (value === 'tray') p.showTray = true;
   } else if (boolKeys.has(key)) {

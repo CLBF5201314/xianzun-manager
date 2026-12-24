@@ -190,7 +190,7 @@ function register(){
   }
   if(setDesktopPreference(cfg.prefs,key,val))desktop.changed(key);
   else {
-   if(!['theme','nav','size','bg','audio','gif','sort','scope','fit','leftWidth'].includes(key)||!['string','number','boolean'].includes(typeof val))throw Error('不支持的设置');
+   if(!['theme','size','bg','audio','gif','sort','scope','fit','leftWidth'].includes(key)||!['string','number','boolean'].includes(typeof val))throw Error('不支持的设置');
    cfg.prefs[key]=val;
   }
   if(key==='theme'&&!mac)for(const w of wins)w.setTitleBarOverlay(caption());

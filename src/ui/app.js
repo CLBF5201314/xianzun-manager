@@ -20,7 +20,29 @@ const wording=text=>mac?text.replaceAll('Ctrl','⌘').replaceAll('Alt + K','⌥ 
  .replaceAll('Windows x64','Mac 通用版').replaceAll('Windows','macOS').replaceAll('任务栏','程序坞')
  .replaceAll('回收站','废纸篓').replaceAll('托盘','菜单栏'):text;
 const modes={all:['全部','layout-grid'],asset:['图片','image'],audio:['音频','audio-lines'],video:['视频','video']};
-const defaults={theme:'light',nav:'top',size:4,bg:'auto',scope:'all',audio:'click',gif:200,autoUpdate:false,updateReminder:true,showTray:true,startMinimized:false,rememberWindow:false,closeBehavior:'exit',sort:'dir-asc',fit:'contain',leftWidth:224};
+const skinNames={
+ lightAudioSkin:{original:'原色',mint:'薄荷青',peach:'桃花粉',butter:'奶杏黄'},
+ darkAudioSkin:{sky:'晴夜蓝',ice:'冰透紫',sunset:'霞光粉',twilight:'星幕紫'}
+};
+const skinKey=()=>prefs.theme==='dark'?'darkAudioSkin':'lightAudioSkin';
+function applySkin(){
+ const key=skinKey(),names=skinNames[key];
+ const selected=Object.hasOwn(names,prefs[key])?prefs[key]:(key==='darkAudioSkin'?'ice':'original');
+ document.documentElement.dataset.audioSkin=selected;
+ const group=$('skinOptions');
+ if(!group)return;
+ if(group.dataset.key!==key){
+  group.dataset.key=key;
+  group.innerHTML=Object.entries(names).map(([value,label])=>
+   '<label class="skinOption"><input type="radio" name="audioSkin" value="'+value+'">'+
+   '<span class="skinPreview" data-audio-skin="'+value+'" aria-hidden="true">'+ic('audio-lines')+
+    '<span class="skinBar"></span><span class="skinCheck">'+ic('check')+'</span></span>'+
+   '<span class="skinName">'+label+'</span></label>').join('');
+  icons(group);
+ }
+ for(const input of qa('input',group))input.checked=input.value===selected;
+}
+const defaults={theme:'light',nav:'left',size:4,bg:'auto',scope:'all',audio:'click',gif:200,autoUpdate:false,updateReminder:true,showTray:true,startMinimized:false,rememberWindow:false,closeBehavior:'exit',sort:'dir-asc',fit:'contain',leftWidth:224};
 const navs={all:['全部素材','layers-3'],fav:['我的收藏','star'],recent:['最近使用','history']};
 const sortNames={dir:'目录',name:'名称',size:'大小',ctime:'创建时间',mtime:'修改时间'};
 const cmp=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'}),pop=$('popover'),dialog=$('dialog'),view=$('viewer'),grid=$('grid');
@@ -129,6 +151,7 @@ window.addEventListener('unhandledrejection',e=>{error(e.reason);e.preventDefaul
 function setPref(k,v){prefs[k]=v;state.prefs[k]=v;apply();return api.pref(k,v)}
 function apply(){
  const h=document.documentElement;h.classList.toggle('dark',prefs.theme==='dark');h.classList.toggle('right',prefs.nav==='right');h.classList.toggle('top',prefs.nav==='top');
+ applySkin();
  h.style.setProperty('--sidebar',Math.max(192,Math.min(prefs.leftWidth,innerWidth*.32,390))+'px');
  h.style.setProperty('--fit',prefs.fit);h.style.setProperty('--backdrop',({auto:'var(--field)',black:'#101114',white:'#fff',gray:'#888e96',green:'#20ba77'})[prefs.bg]||'var(--field)');
  $('layoutSwitch').innerHTML=ic('panel-'+prefs.nav);$('layoutSwitch').title='切换目录位置 · 当前'+({top:'顶部',left:'左侧',right:'右侧'})[prefs.nav];icons($('layoutSwitch'));
@@ -747,6 +770,8 @@ function settings(tab='appearance'){
   body=$('aboutTemplate').innerHTML;
  }else{
   body=prefSelect('theme','外观',{light:'浅色',dark:'深色'})+
+   '<div class="row prefLine skinLine"><div><b id="skinTitle">音频卡片皮肤</b><small>浅色和深色分别保存</small></div>'+
+   '<div id="skinOptions" role="radiogroup" aria-labelledby="skinTitle"></div></div>'+
    prefSelect('nav','素材库位置',{left:'左侧栏',top:'顶部栏',right:'右侧栏'})+
    prefSelect('fit','卡片画面',{contain:'显示完整画面',cover:'填充卡片'})+
    prefSelect('bg','预览背景',{auto:'跟随外观',black:'黑色',white:'白色',gray:'中灰色',green:'绿色'})+
@@ -776,6 +801,7 @@ async function readLoginStatus(){
 }
 function syncSettings(){
  if(!dialog.open||!dialog.classList.contains('preferences'))return;
+ if($('skinOptions'))applySkin();
  for(const input of qa('[data-pref]',dialog)){
   const key=input.dataset.pref;
   if(key==='startAtLogin'){
@@ -1088,6 +1114,11 @@ document.addEventListener('input',e=>{
  if(e.target.id==='query'){clearTimeout(busyFilter);busyFilter=setTimeout(()=>filter(),90)}
 });
 document.addEventListener('change',async e=>{
+ if(e.target.name==='audioSkin'&&e.target.checked&&e.target.closest('#skinOptions')){
+  const key=skinKey();
+  if(Object.hasOwn(skinNames[key],e.target.value))await setPref(key,e.target.value);
+  return
+ }
  const el=e.target,k=el.dataset.pref||(['sort','scope'].includes(el.id)?el.id:null);if(!k)return;
  if(desktopKeys.has(k))return setDesktopOption(el,k);
  await setPref(k,el.type==='checkbox'?el.checked:k==='gif'?Number(el.value):el.value);

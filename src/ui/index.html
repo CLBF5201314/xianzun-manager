@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' asset: data: blob:; media-src asset: blob:; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'none'; object-src 'none'; base-uri 'none'; frame-src 'none'">
-<title>仙尊管理器</title><link href="style.css" rel="stylesheet"><link href="about.css" rel="stylesheet"></head><body>
+<title>仙尊管理器</title><link href="style.css" rel="stylesheet"><link href="audio-skins.css" rel="stylesheet"><link href="about.css" rel="stylesheet"></head><body>
 <header id="titlebar">
 <div class="brand"><img src="icon.png" alt="" draggable="false">仙尊管理器
   <button class="icon" id="foldWindow" data-op="fold-window" title="收纳为悬浮条" aria-label="收纳为悬浮条">
@@ -50,7 +50,7 @@
     <button type="button" data-speed="2" aria-pressed="false">2 倍</button>
   </div>
 </div><span class="space"></span>
-<button class="icon" id="layoutSwitch" data-op="layout" title="切换目录位置"><i data-lucide="panel-top"></i></button><label class="sort"><i data-lucide="arrow-down-wide-narrow"></i><select id="sort" aria-label="素材排序"></select></label><div class="rule"></div>
+<button class="icon" id="layoutSwitch" data-op="layout" title="切换目录位置"><i data-lucide="panel-left"></i></button><label class="sort"><i data-lucide="arrow-down-wide-narrow"></i><select id="sort" aria-label="素材排序"></select></label><div class="rule"></div>
 <i data-lucide="grid-2x2"></i><input type="range" min="1" max="9" step="1" id="size" aria-label="卡片大小" title="卡片大小 · Ctrl + 滚轮"><button class="icon" data-op="settings" title="布局和显示设置"><i data-lucide="columns-3"></i></button>
 </div>
 <div id="scroller" tabindex="-1"><div id="grid"></div><div id="empty" hidden></div></div>

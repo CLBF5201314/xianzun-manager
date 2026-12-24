@@ -25,7 +25,7 @@ app.commandLine.appendSwitch('disable-renderer-backgrounding');
 app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 app.commandLine.appendSwitch('autoplay-policy', 'no-user-gesture-required');
 const state = {
-  prefs:{ nav:'left', autoCheck:false, showTray:false }, stars:[], recent:[], links:[],
+  prefs:{ nav:'right', autoCheck:false, showTray:false }, stars:[], recent:[], links:[],
   roots:[{name:'音乐',path:root,enabled:true}],
 };
 fs.writeFileSync(path.join(cache,'library.json'), JSON.stringify(state));
@@ -99,6 +99,9 @@ async function checks(wc){
   await until(count(551));
   assert.ok(await js("document.querySelector('#grid.virtual')!==null&&document.querySelectorAll('.tile').length<100"));
   assert.equal(await js("window.api.state().then(s=>s.repo)"),pkg.build.publish[0].owner+'/'+pkg.build.publish[0].repo);
+  assert.equal(await js("api.state().then(s=>s.prefs.nav)"),'left');
+  assert.ok(await js("document.getElementById('side').getBoundingClientRect().right<=document.querySelector('main').getBoundingClientRect().left+1"));
+  console.log('PASS upgrade from right sidebar to left');
   await require('./edit-menu-smoke.cjs')(wc);
   await js("document.querySelector('[data-kind=audio]').click()");
   await until(count(549));

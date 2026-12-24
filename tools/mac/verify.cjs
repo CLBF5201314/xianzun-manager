@@ -48,7 +48,7 @@ async function verify(){
     {encoding:'utf8',input:file,timeout:10000}),'verified');
   const profile=path.join(temp,'profile');fs.mkdirSync(profile);
   fs.writeFileSync(path.join(profile,'library.json'),JSON.stringify({
-    prefs:{showTray:false,updateReminder:false,autoUpdate:false,nav:'left'},
+    prefs:{showTray:false,updateReminder:false,autoUpdate:false,nav:'top'},
     roots:[{name:'测试目录',path:library,enabled:true}]
   }));
   // The temporary loopback debugging endpoint exists only in this isolated
@@ -92,6 +92,27 @@ async function verify(){
       await wait(200);
     }
     assert.deepEqual(info,{v:pkg.version,os:'darwin',media:1,tray:false,errors:false});
+    const leftSidebar=await evaluate("window.api.state().then(s=>s.prefs.nav==='left'&&document.querySelector('#side').getBoundingClientRect().right<=document.querySelector('main').getBoundingClientRect().left+1)");
+    assert.equal(leftSidebar,true,'upgrade from top bar to left sidebar');
+    const skins=await evaluate('('+async function(){
+      const snapshot=async()=>({
+        selected:document.querySelector('#skinOptions input:checked').value,
+        match:getComputedStyle(document.querySelector('#skinOptions input:checked + .skinPreview')).backgroundImage===
+          getComputedStyle(document.querySelector('.tile .audioCover')).backgroundImage
+      });
+      document.querySelector('#titlebar [data-op=settings]').click();
+      const first=await snapshot();
+      document.querySelector('#skinOptions input[value=mint]').click();
+      await window.api.pref('theme','dark');
+      for(let i=0;i<40&&!document.querySelector('#skinOptions input[value=ice]');i++)await new Promise(r=>setTimeout(r,50));
+      const night=await snapshot();
+      document.querySelector('#skinOptions input[value=sunset]').click();
+      const state=await window.api.state();
+      const chosen=await snapshot();
+      document.getElementById('dialog').close();
+      return {first,night,chosen,saved:[state.prefs.lightAudioSkin,state.prefs.darkAudioSkin]};
+    }.toString()+')()');
+    assert.deepEqual(skins,{first:{selected:'original',match:true},night:{selected:'ice',match:true},chosen:{selected:'sunset',match:true},saved:['mint','sunset']});
     const about=await evaluate(`(async()=>{
       document.querySelector('#titlebar [data-op=settings]').click();
       document.querySelector('[data-page=about]').click();
@@ -142,7 +163,7 @@ async function verify(){
     }.toString()+')()');
     assert.deepEqual(speed,{rate:1.5,media:1.5,closed:true});
     console.log(JSON.stringify({verified:true,arch:process.arch,version:pkg.version,
-      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,about,positions,speed}));
+      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,leftSidebar,skins,about,positions,speed}));
   }finally{
     socket?.close();
     if(child.exitCode===null)child.kill('SIGTERM');

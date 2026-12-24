@@ -30,7 +30,7 @@ const mime = {
   '.webp':'image/webp', '.gif':'image/gif', '.woff2':'font/woff2', '.woff':'font/woff',
 };
 const views = [
-  ['empty',1400,900,'top','light'], ['light',1440,900,'left','light'],
+  ['empty',1400,900,'left','light'], ['light',1440,900,'left','light'],
   ['dark',1440,900,'left','dark'], ['compact',900,570,'left','light'],
   ['top',1440,900,'top','light'], ['right',1440,900,'right','light'],
   ['mac',1280,800,'left','light'], ['mac-compact',900,570,'left','dark'],
@@ -586,6 +586,44 @@ async function aboutInteraction(page,dialog,name){
   assert.equal(await page.evaluate(()=>window.__previewCalls.filter(c=>c.action==='copy-wechat').length),1);
 }
 
+async function skinInteraction(page,name){
+  const theme=page.locator('#pref-theme'),initial=await theme.inputValue();
+  const group=page.locator('#skinOptions');
+  const selected=()=>group.locator('input:checked').inputValue();
+  const colors=new Set();
+  await page.evaluate(()=>{window.__qaAudio=document.querySelector('.tile audio')});
+  for(const mode of ['light','dark']){
+    await theme.selectOption(mode);
+    assert.equal(await selected(),mode==='light'?'original':'ice');
+    const choices=group.getByRole('radio');
+    assert.equal(await choices.count(),4);
+    // Always switch away from the initial value before testing persistence.
+    for(const i of mode==='light'?[1,0,2,3]:[0,1,2,3]){
+      const choice=choices.nth(i);
+      await choice.check();
+      const key=await choice.inputValue();
+      assert.equal(await page.locator('html').getAttribute('data-audio-skin'),key);
+      assert.equal((await page.evaluate(()=>window.api.state())).prefs[mode+'AudioSkin'],key);
+      const [cover,preview,stillMounted,overflow]=await page.evaluate(()=>{
+        const body=document.querySelector('.preferences .dBody');
+        return [getComputedStyle(document.querySelector('.audioCover')).backgroundImage,
+          getComputedStyle(document.querySelector('#skinOptions input:checked + .skinPreview')).backgroundImage,
+          !!window.__qaAudio && window.__qaAudio===document.querySelector('.tile audio'),body.scrollWidth-body.clientWidth];
+      });
+      assert.equal(cover,preview);assert.notEqual(cover,'none');assert.ok(stillMounted);assert.equal(overflow,0);
+      colors.add(cover);
+    }
+  }
+  assert.equal(colors.size,8);
+  for(const [mode,value] of [['light','butter'],['dark','twilight']]){
+    await theme.selectOption(mode);assert.equal(await selected(),value);
+    await group.locator(mode==='light'?'input[value=original]':'input[value=ice]').check();
+  }
+  await theme.selectOption(initial);
+  await page.evaluate(()=>{delete window.__qaAudio});
+  console.log('PASS audio skins, 8 palettes, separate choices, stable media and layout',name);
+}
+
 async function preferencesInteraction(page,name){
   const dialog=page.locator('#dialog[open]');
   const close=async()=>{await page.keyboard.press('Escape');await dialog.waitFor({state:'hidden'})};
@@ -606,6 +644,7 @@ async function preferencesInteraction(page,name){
     await page.keyboard.press('Escape');
   }
   await page.locator('#titlebar [data-op=settings]').click();
+  await skinInteraction(page,name);
   await aboutInteraction(page,dialog,name);
   await dialog.locator('[data-page=window]').click();
   const login=dialog.locator('#pref-startAtLogin');

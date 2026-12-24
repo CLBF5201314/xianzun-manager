@@ -8,6 +8,47 @@ const { normalizePreferences, setDesktopPreference, createLoginItem,
 const { createUpdatePolicy } = require('../src/update-policy.cjs');
 const { createUpdates, releaseDetails } = require('../src/updates.cjs');
 
+test('新装及旧版配置第一次打开统一使用左侧栏，保留外观、宽度和更新偏好', () => {
+  assert.equal(normalizePreferences().nav,'left');
+  for (const nav of [undefined, 'top', 'left', 'right', 'unknown']) {
+    const old={nav,theme:'dark',leftWidth:287,autoUpdate:false,updateReminder:false};
+    const p=normalizePreferences(old);
+    assert.deepEqual([p.nav,p.theme,p.leftWidth,p.autoUpdate,p.updateReminder],['left','dark',287,false,false]);
+    assert.equal(old.nav,nav);
+    assert.equal(p.leftSidebarDefaultApplied,true);
+  }
+});
+
+test('升级后手动更换位置会保留，重新启动和打开新窗口不再重置', () => {
+  let p=normalizePreferences({nav:'right'});
+  for (const nav of ['top','right','left','right']) {
+    assert.equal(setDesktopPreference(p,'nav',nav),true);
+    p=normalizePreferences(JSON.parse(JSON.stringify(p)));
+    assert.equal(p.nav,nav);
+    assert.deepEqual(normalizePreferences(p),p);
+  }
+  assert.throws(()=>setDesktopPreference(p,'nav','unknown'));
+  assert.equal(p.nav,'right');
+  assert.equal(normalizePreferences({...p,nav:'unknown'}).nav,'left');
+});
+
+test('浅色和深色各自记住音频皮肤，旧配置与无效值回到对应的默认款', () => {
+  const p=normalizePreferences({theme:'dark'});
+  assert.deepEqual([p.lightAudioSkin,p.darkAudioSkin],['original','ice']);
+  for(const light of ['mint','peach','butter','original']){
+    assert.ok(setDesktopPreference(p,'lightAudioSkin',light));
+    for(const dark of ['ice','sky','twilight','sunset']){
+      assert.ok(setDesktopPreference(p,'darkAudioSkin',dark));
+      const next=normalizePreferences(JSON.parse(JSON.stringify(p)));
+      assert.deepEqual([next.lightAudioSkin,next.darkAudioSkin],[light,dark]);
+    }
+  }
+  assert.throws(()=>setDesktopPreference(p,'lightAudioSkin','sky'));
+  assert.throws(()=>setDesktopPreference(p,'darkAudioSkin','mint'));
+  const invalid=normalizePreferences({darkAudioSkin:'bad',lightAudioSkin:null});
+  assert.deepEqual([invalid.lightAudioSkin,invalid.darkAudioSkin],['original','ice']);
+});
+
 test('升级保留旧版不检查更新的选择，全新安装默认手动下载、提醒开启、关闭时退出', () => {
   const prefs = normalizePreferences({});
   assert.equal(prefs.autoUpdate,false);
