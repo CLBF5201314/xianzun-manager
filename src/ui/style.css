@@ -85,6 +85,11 @@ dialog{border:1px solid var(--line);border-radius:18px;box-shadow:0 22px 70px #0
 .cover{cursor:default}
 .cover>.fileHandle{position:absolute;inset:0;cursor:copy}
 .audioCover>.fileHandle{bottom:54px}
+#viewerHead b[draggable=true],.viewerDrag{cursor:grab;user-select:none}
+#viewerHead b[draggable=true]:active,.viewerDrag:active{cursor:grabbing}
+.viewerDrag{display:inline-flex;align-items:center;gap:4px;padding:0 9px 0 6px;height:31px;border-radius:8px;color:var(--muted);background:var(--field);white-space:nowrap;font-size:12.5px;flex:none}
+.viewerDrag:hover{color:var(--active);background:var(--selected)}
+.viewerDrag svg{width:15px;height:15px;pointer-events:none}
 .audioCover audio,#stage video,#stage audio,.pick{ -webkit-user-drag:none }
 .cover .mediaHint{pointer-events:none}
 .tileInfo .truncate{align-self:stretch;align-content:center}

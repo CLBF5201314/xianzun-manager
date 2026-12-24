@@ -103,8 +103,7 @@ async function buildFixtures() {
         encode('-i',png,'-vf',"zoompan=z='min(zoom+0.001,1.25)':d=180:s=640x360:fps=24",
           '-an','-pix_fmt','yuv420p','-c:v','libx264','-preset','veryfast','-movflags','+faststart',file);
       } else {
-        encode('-f','lavfi','-i','sine=frequency='+(i===1?330:495)+':duration=9',
-          '-af','volume=0.15,afade=t=in:d=0.6,afade=t=out:st=8:d=1',file);
+        encode('-f','lavfi','-i','anullsrc=r=44100:cl=mono','-t','9',file);
       }
     }
     const time=1700000000-i;
@@ -195,7 +194,7 @@ function setupMock({ initial, data, roots }) {
       if(action==='remove')state.links=state.links.filter(l=>l.url!==link);
       commit();
     }, folder:noop,
-    drag:p=>calls.push({kind:'drag',p}),
+    drag:p=>{calls.push({kind:'drag',p});queueMicrotask(()=>emit('onExportEnd',null))},
     drop:async()=>({added:[],pending:[]}),
     pickRoots:async()=>{
       calls.push({kind:'pickRoots'});
@@ -208,7 +207,7 @@ function setupMock({ initial, data, roots }) {
     },
     import:emptyImport,paste:emptyImport,rename:noop,trash:async()=>false,
   };
-  for(const event of ['onState','onIndex','onScan','onUpdate','onNotice','onPlayback']) {
+  for(const event of ['onState','onIndex','onScan','onUpdate','onNotice','onPlayback','onExportEnd']) {
     subs[event]=new Set();
     desktop[event]=callback=>{
       subs[event].add(callback);
@@ -921,6 +920,18 @@ async function speedInteraction(page,name){
   await video.first().locator('.play-video').click();
   const player=page.locator('#stage video');
   assert.deepEqual(await rateOf(player),[1.5,1.5]);
+  await page.waitForFunction(()=>document.querySelector('#stage video')?.currentTime>0.08);
+  const grip=page.locator('#viewerFoot .viewerDrag');
+  assert.equal(await grip.innerText(),'拖出素材');
+  assert.ok(await page.locator('#viewerFoot').evaluate(el=>el.scrollWidth<=el.clientWidth));
+  assert.equal(await page.locator('#viewerHead b').getAttribute('draggable'),'true');
+  assert.equal(await player.getAttribute('draggable'),'false');
+  await gesture(page,grip);
+  const paused=await player.evaluate(m=>({paused:m.paused,time:m.currentTime}));
+  assert.ok(paused.paused&&paused.time>0);
+  await page.waitForTimeout(100);
+  assert.equal(await player.evaluate(m=>m.currentTime),paused.time);
+  await screenshot(page,'paused-video-'+name);
   await page.keyboard.press('Escape');
   await override(video.first(),1);
   await video.first().locator('.play-video').click();

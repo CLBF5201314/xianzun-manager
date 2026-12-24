@@ -177,12 +177,18 @@ async function checks(wc){
     assert.equal(await js("document.querySelector('#stage video').playbackRate"),2);
     await wait(200);
     await sliders('#stage video');
+    const checkExport=require('./drag-smoke.cjs');
+    await checkExport({wc,drags,media:'#stage video',handle:'#viewer .viewerDrag',file:movie,gesture});
+    drags.length=0;
     await js("document.querySelector('#viewer').close()");
     await wait(120);
     await js("document.querySelector('[data-kind=audio]').click()");
     await until(count(549));
     await until(audioAt(0)+"?.playbackRate===1.25&&"+audioAt(1)+"?.playbackRate===2");
     console.log('PASS global 2x, independent 1.25x, re-mounted audio and video preview');
+    await checkExport({wc,drags,media:'.tile audio',handle:'.tile .cover .fileHandle',file:track(1),gesture});
+    await checkExport({wc,drags,media:'.tile audio',handle:'.tile .tileInfo .fileHandle',file:track(1),gesture});
+    drags.length=0;
     await js("document.querySelector('#scroller').scrollTop=17500");
     await wait(180);
     const top=()=>js("document.querySelector('#scroller').scrollTop");
@@ -231,6 +237,12 @@ async function checks(wc){
     assert.equal(drags.length,1);
     assert.equal(drags[0].length,549);
     assert.ok(!drags[0].includes(track(hit+1))&&drags[0].includes(track(700)));
+    const pausedAt=await js('qaAudio.currentTime');
+    assert.ok(await js('qaAudio.paused && qaAudio.currentTime>0 && !qaAudio.closest(".playing")'));
+    await wait(180);
+    assert.equal(await js('qaAudio.currentTime'),pausedAt);
+    await js('qaAudio.play()');
+    await until('qaAudio.currentTime>'+pausedAt);
     console.log('PASS 549 selected originals in one Electron startDrag invocation');
     // Remove the playing file while it is off screen. All WAV fixtures
     // have identical content, so the next file must not inherit its state.
@@ -292,6 +304,17 @@ async function checks(wc){
     await until(audioAt(0)+".playbackRate===1.25&&"+audioAt(1)+".playbackRate===1.5");
     await secondJs("window.api.playback(null,"+JSON.stringify(track(1))+")");
     await until(audioAt(0)+".playbackRate===1.5");
+    const otherDrags=[];
+    other.webContents.startDrag=d=>otherDrags.push(d.file);
+    await js(audioAt(0)+".play()");
+    await until(audioAt(0)+".currentTime>0.08");
+    await secondJs("document.querySelector('[data-kind=audio]').click(); document.querySelector('.tile .fileHandle').dispatchEvent(new DragEvent('dragstart',{bubbles:true,cancelable:true}))");
+    await until(audioAt(0)+".paused");
+    assert.deepEqual(otherDrags,[track(1)]);
+    const held=await js(audioAt(0)+'.currentTime');
+    await wait(120);
+    assert.equal(await js(audioAt(0)+'.currentTime'),held);
+    console.log('PASS dragging the same original in another window pauses without rewinding');
     other.destroy();
     console.log('PASS cross-window playback snapshot, live changes and reset to global');
     const files=fs.readdirSync(root);

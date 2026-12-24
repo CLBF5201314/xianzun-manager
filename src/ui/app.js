@@ -357,7 +357,7 @@ function attachPlayer(cover){
   },{once:true});
   if(saved.compatible)m.dataset.retry='1'
  }
- playback.bind(m,r.path);
+ playback.bind(m,r);
  m.src=source(r,resume&&saved.compatible?'compatible':'original');
  cover.append(m);return m
 }
@@ -585,7 +585,7 @@ function compatible(m,r,host){
  const hint=qs('.mediaHint',host);
  if(!m.dataset.retry){
   m.dataset.retry='1';if(hint){hint.hidden=false;hint.textContent='正在生成兼容预览…'}
-  m.src=source(r,'compatible');if(m.tagName!=='IMG')m.play().catch(()=>{})
+  m.src=source(r,'compatible');if(m.tagName!=='IMG'&&!playback.pausedByDrag(m))m.play().catch(()=>{})
  }else{
   if(hint){hint.hidden=false;hint.textContent='无法预览，请用系统应用打开'}
   if(host.id==='stage')m.remove()
@@ -597,15 +597,30 @@ function requestAudio(m){
 }
 // A drag cancelled by the OS can still be followed by a click. Reset only for
 // the next physical gesture, never halfway through a native slider interaction.
-document.addEventListener('pointerdown',()=>{dragged=false},true);
+let outgoingFiles=null,hoverGuard=null;
+function finishExport(){
+ if(!outgoingFiles)return;
+ outgoingFiles=null;
+ scheduleAnnouncement()
+}
+api.onExportEnd?.(finishExport);
+document.addEventListener('pointerdown',()=>{dragged=false;finishExport()},true);
+document.addEventListener('dragend',finishExport,true);
+document.addEventListener('keydown',()=>{if(mac)finishExport()},true);
+window.addEventListener('focus',()=>{if(mac)finishExport()});
+document.addEventListener('pointermove',e=>{
+ if(e.buttons)return;
+ if(outgoingFiles&&mac)finishExport();
+ if(hoverGuard&&!hoverGuard.contains(e.target))hoverGuard=null
+},true);
 grid.addEventListener('pointerdown',e=>requestAudio(e.target.closest('audio')),true);
 grid.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter')requestAudio(e.target.closest('audio'))},true);
 grid.addEventListener('play',e=>{
- const m=e.target;if(m.tagName!=='AUDIO')return;
+ const m=e.target;if(m.tagName!=='AUDIO'||m.paused)return;
  m.dataset.requested='1';if(activeAudio!==m)silence();activeAudio=m
 },true);
 grid.addEventListener('playing',e=>{
- const m=e.target,t=m.closest('.tile');if(!t)return;
+ const m=e.target,t=m.closest('.tile');if(!t||m.paused)return;
  qs('.mediaHint',t).hidden=true;t.classList.add('playing');api.file('played',entry(t).path)
 },true);
 grid.addEventListener('pause',e=>e.target.closest('.tile')?.classList.remove('playing'),true);
@@ -613,7 +628,9 @@ grid.addEventListener('mouseover',e=>{
  const t=e.target.closest('.tile');if(!t||t.contains(e.relatedTarget))return;
  const r=entry(t);if(!r)return;current=r;
  if(r.ext==='gif'&&(!remoteFile(r)||r.size<=2*1024*1024)){const img=qs('img',t);if(img){forgetRemote(t);delete img.dataset.remote;img.src=source(r)}}
- if(r.type==='audio'&&prefs.audio==='hover'){const m=attachPlayer(qs('.audioCover',t));requestAudio(m);m?.play().catch(()=>{})}
+ if(r.type==='audio'&&prefs.audio==='hover'&&!outgoingFiles&&!e.buttons&&hoverGuard!==t){
+  const m=attachPlayer(qs('.audioCover',t));requestAudio(m);m?.play().catch(()=>{})
+ }
 });
 grid.addEventListener('mouseout',e=>{
  const t=e.target.closest('.tile');if(!t||t.contains(e.relatedTarget))return;
@@ -634,8 +651,13 @@ function exportDrag(e,r){
  if(batching&&(!selection.size||(r&&!selection.has(r.path)))){
   toast('请从已勾选的卡片或上方已选计数拖出');return
  }
+ // Pause synchronously, before native drag can take over the event loop.
+ // A click, a slider gesture or an invalid batch never reaches this point.
+ playback.pauseForDrag(batching?selection:r.path);
+ outgoingFiles=batching?[...selection]:r.path;
+ if(prefs.audio==='hover')hoverGuard=e.target.closest('.tile');
  if(e.dataTransfer)e.dataTransfer.effectAllowed='copy';
- api.drag(batching?[...selection]:r.path)
+ api.drag(outgoingFiles)
 }
 grid.addEventListener('dragstart',e=>{
  const handle=e.target.closest('.fileHandle'),r=entry(e.target);
@@ -681,7 +703,7 @@ function itemSpeedMenu(r){
 }
 function closePop(){pop.hidden=true;menuItem=null;scheduleAnnouncement()}
 function stopViewer(){
- const media=qs('video,audio',$('stage'));if(media){media.onerror=null;media.pause();media.removeAttribute('src');media.load()}
+ const media=qs('video,audio',$('stage'));if(media){playback.syncCard(media);media.onerror=null;media.pause();media.removeAttribute('src');media.load()}
  $('stage').replaceChildren()
 }
 function preview(r){
@@ -697,8 +719,20 @@ function preview(r){
   media.onclick=()=>{if(!dragged)media.classList.toggle('zoom')};media.ondragstart=e=>exportDrag(e,r)
  }else{
   media.draggable=false;media.ondragstart=e=>e.preventDefault();
+  // Keep drag handles outside native controls, including the video scrubber.
+  if(!batching||selection.has(r.path)){
+   const grip=document.createElement('span'),name=qs('b',$('viewerHead'));
+   grip.className='viewerDrag';
+   grip.innerHTML=ic('grip-vertical')+(batching?'拖出已选':'拖出素材');
+   $('viewerFoot').insertBefore(grip,qs('button',$('viewerFoot')));
+   for(const handle of [name,grip]){
+    handle.draggable=true;
+    handle.title=batching?'按住拖出已勾选的素材':'按住拖出原文件，播放会暂停';
+    handle.ondragstart=e=>exportDrag(e,r)
+   }
+  }
   media.controls=true;media.autoplay=true;media.onplaying=loaded;
-  playback.bind(media,r.path);
+  playback.bind(media,r);
   if(tag==='video')media.onloadedmetadata=()=>{if(media.isConnected&&media.videoWidth===0&&!media.dataset.retry)compatible(media,r,stage)};
   media.setAttribute('controlslist','nodownload');
  }
@@ -842,7 +876,7 @@ const updatePending=s=>s?.status==='available'||s?.status==='ready';
 const noticeState=s=>updatePending(s)||s?.status==='downloading';
 function canAnnounce(s){
  return prefs?.updateReminder&&noticeState(s)&&!view.open&&!dialog.open&&pop.hidden&&!pointerBusy&&
-  !document.hidden&&$('dropTarget').hidden&&!playback.isOpen()
+  !document.hidden&&!outgoingFiles&&$('dropTarget').hidden&&!playback.isOpen()
 }
 function scheduleAnnouncement(){
  // Progress events must not keep pushing the announcement into the future.
@@ -1156,11 +1190,17 @@ $('grip').addEventListener('pointerdown',e=>{
  g.onpointerup=()=>{g.onpointermove=null;setPref('leftWidth',prefs.leftWidth)}
 });
 let dragCount=0;
-window.addEventListener('dragenter',e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();if(!dialog.open&&!view.open){dragCount++;$('dropTarget').hidden=false}}});
-window.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'});
+window.addEventListener('dragenter',e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();if(!outgoingFiles&&!dialog.open&&!view.open){dragCount++;$('dropTarget').hidden=false}}});
+window.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect=outgoingFiles&&!mac?'none':'copy'});
 window.addEventListener('dragleave',()=>{dragCount=Math.max(0,dragCount-1);if(!dragCount){$('dropTarget').hidden=true;scheduleAnnouncement()}});
-window.addEventListener('drop',async e=>{e.preventDefault();dragCount=0;$('dropTarget').hidden=true;scheduleAnnouncement();if(dialog.open||view.open||!e.dataTransfer.files.length)return;
- const {added,pending}=await api.drop(e.dataTransfer.files);if(added.length){manage(added);if(pending.length)toast('先添加文件夹，然后单独拖入文件。')}else if(pending.length)chooseImport('import',pending)
+window.addEventListener('drop',async e=>{
+ e.preventDefault();dragCount=0;$('dropTarget').hidden=true;
+ const outgoing=outgoingFiles;finishExport();scheduleAnnouncement();
+ if((outgoing&&!mac)||dialog.open||view.open||!e.dataTransfer.files.length)return;
+ // macOS may deliver the next Finder drop without an intervening pointer
+ // event. Only suppress the original files, never unrelated imports.
+ const {added,pending}=await api.drop(e.dataTransfer.files,outgoing);
+ if(added.length){manage(added);if(pending.length)toast('先添加文件夹，然后单独拖入文件。')}else if(pending.length)chooseImport('import',pending)
 });
 function refreshState(s){
  const old=prefs,stars=state.stars.join('\n')!==s.stars.join('\n'),recent=state.recent.join('\n')!==s.recent.join('\n');

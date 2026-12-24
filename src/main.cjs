@@ -215,12 +215,20 @@ function register(){
  if(action==='open'){const it=requireItem(p);const err=await shell.openPath(it.path);if(err)throw Error(err);remember(p)}});
  bind('folder',(_,dir)=>{if(!dirs.has(dir))throw Error('请刷新目录');return shell.openPath(dir)});
  ipcMain.on('drag',(e,input)=>{
+  let owner,started=false;
   try{
-   windowFor(e);
+   owner=windowFor(e);
    const files=originals(input);
    const icon=nativeImage.createFromPath(previewIcon).resize({width:48,height:48});
-   e.sender.startDrag(files.length===1?{file:files[0],icon}:{file:files[0],files,icon})
-  }catch{e.sender.send('notice','无法拖出选中的文件，请刷新素材库后重试')}
+   if(wins.size>1)send('export-start',files,owner);
+   e.sender.startDrag(files.length===1?{file:files[0],icon}:{file:files[0],files,icon});
+   started=true
+  }catch{if(owner&&!owner.isDestroyed())e.sender.send('notice','无法拖出选中的文件，请刷新素材库后重试')}
+  finally{
+   // Windows returns when its native drag loop ends. macOS begins an
+   // asynchronous session, so the renderer also tracks the next gesture.
+   if(owner&&!owner.isDestroyed()&&(!mac||!started))e.sender.send('export-end')
+  }
  });
  bind('rename',async(_,p,name)=>{const it=requireItem(p);await checkDir(it.dir);const out=await lib.rename(it,name);
  playback.rename(p,out.path);

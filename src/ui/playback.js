@@ -9,10 +9,14 @@ window.createPlayback = function createPlayback({api, grid, view, entry, error, 
   const strip=document.getElementById('speedStrip');
   const options=Array.from(strip.querySelectorAll('[data-speed]'));
   const files=new WeakMap(), exceptions=new Map();
+  // Keep only positions interrupted by an export, scoped to this window.
+  // A viewer can close or a virtual card can unmount before the next play.
+  const resume=new Map(), dragPaused=new WeakSet();
+  const mounted=()=>document.querySelectorAll('#grid audio, #stage audio, #stage video');
   let rate=1, chosen=false;
   const effective=file=>exceptions.get(file)??rate;
   function apply(m) {
-    const file=files.get(m);
+    const file=files.get(m)?.path;
     if(!file)return;
     const value=effective(file);
     // Setting both also preserves the speed across load(), source changes
@@ -20,15 +24,65 @@ window.createPlayback = function createPlayback({api, grid, view, entry, error, 
     if(m.defaultPlaybackRate!==value)m.defaultPlaybackRate=value;
     if(m.playbackRate!==value)m.playbackRate=value;
   }
-  function bind(m,file) {
-    files.set(m,file);
+  function restore(m,item) {
+    const saved=resume.get(item.path);
+    if(!saved||!m.isConnected)return;
+    if(saved.mtime!==item.mtime||saved.size!==item.size||saved.time>=m.duration){
+      resume.delete(item.path);return;
+    }
+    m.volume=saved.volume;m.muted=saved.muted;
+    if(m.currentTime!==saved.time)m.currentTime=saved.time;
+  }
+  function bind(m,item) {
+    const file=item.path;
+    files.set(m,item);
     apply(m);
+    if(resume.has(file)){
+      dragPaused.add(m);
+      m.addEventListener('loadedmetadata',()=>restore(m,item),{once:true});
+    }
+    m.addEventListener('play',()=>{if(!m.paused)dragPaused.delete(m)});
+    m.addEventListener('playing',()=>{if(!m.paused)resume.delete(file)});
+    m.addEventListener('seeked',()=>{
+      if(m.isConnected&&m.paused&&dragPaused.has(m))remember(m,item);
+    });
     m.addEventListener('ratechange',()=>{
       if(!m.isConnected||!m.getAttribute('src')||m.playbackRate===effective(file))return;
       // Chromium's own three-dot menu is still usable. A native change is
       // local to this file, including when it is later opened in the viewer.
       set(m.playbackRate,file);
     });
+  }
+  function remember(m,item) {
+    if(m.ended||!Number.isFinite(m.currentTime)||m.currentTime<=0)resume.delete(item.path);
+    else resume.set(item.path,{time:m.currentTime,mtime:item.mtime,size:item.size,volume:m.volume,muted:m.muted});
+  }
+  function pauseForDrag(paths) {
+    const targets=paths instanceof Set?paths:new Set(Array.isArray(paths)?paths:[paths]);
+    for(const m of mounted()){
+      const item=files.get(m);
+      if(!item||!targets.has(item.path))continue;
+      // Do not reset src/currentTime, volume or speed. Cancel autoplay even
+      // when a slow network preview is still waiting for its first frame.
+      if(m.paused&&!m.autoplay&&(!m.dataset.requested||m.readyState>0))continue;
+      m.autoplay=false;
+      m.pause();
+      dragPaused.add(m);
+      m.closest('.tile')?.classList.remove('playing');
+      if(m.readyState>0)remember(m,item);
+    }
+  }
+  function syncCard(m) {
+    const item=files.get(m);
+    if(!item||!dragPaused.has(m))return;
+    if(m.readyState>0)remember(m,item);
+    for(const card of grid.querySelectorAll('audio')){
+      const other=files.get(card);
+      if(other?.path===item.path&&card.paused){
+        if(card.readyState>0)restore(card,other);
+        else card.addEventListener('loadedmetadata',()=>restore(card,other),{once:true});
+      }
+    }
   }
   function badge(file) {
     const value=exceptions.get(file);
@@ -40,8 +94,8 @@ window.createPlayback = function createPlayback({api, grid, view, entry, error, 
     toggle.title='全局倍速播放 · '+rate+' 倍 · 仅音频和视频';
     toggle.setAttribute('aria-label','倍速播放，当前全局 '+rate+' 倍');
     for(const b of options)b.setAttribute('aria-pressed',String(+b.dataset.speed===rate));
-    for(const m of document.querySelectorAll('#grid audio, #stage audio, #stage video')){
-      if(!file||files.get(m)===file)apply(m);
+    for(const m of mounted()){
+      if(!file||files.get(m)?.path===file)apply(m);
     }
     if(file){
       for(const node of grid.querySelectorAll('.fileSpeed')){
@@ -107,8 +161,9 @@ window.createPlayback = function createPlayback({api, grid, view, entry, error, 
     }
   },true);
   return {
-    start(snapshot){reset(snapshot);api.onPlayback?.(receive)},
-    bind, badge, close, set,
+    start(snapshot){reset(snapshot);api.onPlayback?.(receive);api.onExport?.(pauseForDrag)},
+    bind, badge, close, set, pauseForDrag, syncCard,
+    pausedByDrag:m=>dragPaused.has(m),
     isOpen:()=>!strip.hidden,
     global:()=>rate,
     override:file=>exceptions.get(file),
