@@ -3,6 +3,14 @@
 // Finder supports names containing tabs, newlines, colons and backslashes.
 import Foundation
 
+if CommandLine.arguments.count == 3 && CommandLine.arguments[1] == "--network-volume" {
+    guard CommandLine.arguments[2].hasPrefix("/") else { exit(2) }
+    let url = URL(fileURLWithPath: CommandLine.arguments[2])
+    let values = try? url.resourceValues(forKeys: [.volumeIsLocalKey])
+    print(values?.volumeIsLocal == false ? "remote" : "other")
+    exit(0)
+}
+
 guard CommandLine.arguments.count == 3, CommandLine.arguments[1].hasPrefix("/") else { exit(2) }
 let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
 let extensions = Set(CommandLine.arguments[2].components(separatedBy: ","))

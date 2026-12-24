@@ -200,7 +200,16 @@ function createScanEngine({ helper, read = readNative, timeout } = {}) {
     cache = new Map(list.map((r,i) => [key(r.path), parts[i]]));
     return combine(parts);
   }
-  return { scan, retain };
+  function forget(file) {
+    // A nested library can also appear in a parent library's cached listing.
+    // Drop the row in both before a settings change can reuse either listing.
+    const id = key(file);
+    for (const part of cache.values()) {
+      const i = part.items.findIndex(row => row.path === file || key(row.path) === id);
+      if (i >= 0) part.items.splice(i, 1);
+    }
+  }
+  return { scan, retain, forget };
 }
 
 module.exports = { createScanEngine, isNetwork, readNative, decoder, combine };

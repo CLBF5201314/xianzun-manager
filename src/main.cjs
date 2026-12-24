@@ -10,6 +10,7 @@ const {createPlaybackSession}=require('./playback-session.cjs');
 const {attachEditMenu,hasEditMenu}=require('./edit-menu.cjs');
 const {createCompactWindows}=require('./compact-window.cjs');
 const {createCatalog}=require('./catalog.cjs');
+const {createRemoval,onShare,readableError}=require('./removal.cjs');
 const {Worker}=require('node:worker_threads');
 const repo=require('./release.json').repo;
 const developer=require('./developer.json');
@@ -106,6 +107,34 @@ function rescan(dir){
  const root=data.folders.find(f=>f.path===dir)?.root;
  return catalog.scan(cfg.roots,{replace:true,refresh:root?new Set([root]):undefined})
 }
+const removeFile=createRemoval({
+ lookup:file=>{
+  const item=fileMap.get(file);
+  return item&&cfg.roots.some(root=>root.enabled&&root.path===item.root)?item:null
+ },
+ checkDir:dir=>checkDir(dir).catch(e=>{if(e.code)throw readableError(e,'无法读取文件夹，请检查共享盘连接。');throw e}),
+ confirm:(owner,options)=>dialog.showMessageBox(owner,options),
+ recycle:file=>shell.trashItem(file),
+ isShared:file=>onShare(file,helperPath('LibraryIndex')),
+ prepare:file=>{
+  send('removal',{file,stage:'prepare'});
+  return media.suspend(file)
+ },
+ finish:(item,stage)=>{
+  const file=item.path;
+  media.resume(file);
+  send('removal',{file,stage});
+  if(stage==='cancelled')return;
+  playback.forget(file);
+  cfg.stars=cfg.stars.filter(x=>x!==file);
+  cfg.recent=cfg.recent.filter(x=>x!==file);
+  try{commit()}catch{send('notice','文件已移除，保存收藏和最近记录失败。')}
+  // Reflect success immediately, then reconcile with the server in the
+  // background. A late scan failure must not invite a second deletion.
+  catalog.forget(file);
+  rescan(item.dir).catch(()=>{})
+ }
+});
 function chooseOpts(props,title,filters){return {title,properties:props,...(filters?{filters}:{})}}
 function bind(channel,fn){ipcMain.handle(channel,async(e,...args)=>{const w=windowFor(e);return fn(w,...args)})}
 function setRoots(roots,background){
@@ -233,11 +262,7 @@ function register(){
  bind('rename',async(_,p,name)=>{const it=requireItem(p);await checkDir(it.dir);const out=await lib.rename(it,name);
  playback.rename(p,out.path);
  for(const k of ['stars','recent'])cfg[k]=cfg[k].map(x=>x===p?out.path:x);commit();await rescan(it.dir);return out});
- bind('trash',async(w,p)=>{const it=requireItem(p);await checkDir(it.dir);
- const label=mac?'移到废纸篓':'移到回收站';
- const res=await dialog.showMessageBox(w,{type:'warning',title:label,message:'将以下文件'+label+'？',detail:it.path,buttons:['取消',label],defaultId:0,cancelId:0});
- if(res.response!==1)return false;
- try{await shell.trashItem(p);playback.forget(p);cfg.stars=cfg.stars.filter(x=>x!==p);cfg.recent=cfg.recent.filter(x=>x!==p);commit()}finally{await rescan(it.dir)}return true});
+ bind('trash',removeFile);
 }
 if(!app.requestSingleInstanceLock())app.quit();
 else{

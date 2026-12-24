@@ -46,7 +46,10 @@ const defaults={theme:'light',nav:'left',size:4,bg:'auto',scope:'all',audio:'cli
 const navs={all:['全部素材','layers-3'],fav:['我的收藏','star'],recent:['最近使用','history']};
 const sortNames={dir:'目录',name:'名称',size:'大小',ctime:'创建时间',mtime:'修改时间'};
 const cmp=new Intl.Collator('zh-CN',{numeric:true,sensitivity:'base'}),pop=$('popover'),dialog=$('dialog'),view=$('viewer'),grid=$('grid');
-let state,prefs,db={items:[],folders:[],errors:[]},now='all',kind='all',order=['all'],pos=0,visible=[],nodes=[],current=null,viewerItem=null,menuItem=null,expanded=new Set(),toastTimer,revision=0,topFolded=false,activeAudio=null,scanBusy=false,paintId=0,selectedRoot=null,lastUpdate;
+let state,prefs,db={items:[],folders:[],errors:[]},now='all',kind='all',order=['all'],pos=0,visible=[],current=null,viewerItem=null,menuItem=null,toastTimer,revision=0,topFolded=false,activeAudio=null,scanBusy=false,paintId=0,selectedRoot=null,lastUpdate;
+// Expansion belongs to this window. Loading an index or selecting a folder
+// must never open a branch the user left closed.
+const expanded=new Set();
 let savingRoots=false,copyingBatch=false,scanId=0,cancelledScan=0,importAfterScan=null;
 let metrics=null,virtual=false,frame=0,band='',folderLimit=240;
 let byFolder=new Map(),childMap=new Map(),counts=new Map(),starSet=new Set(),itemsByPath=new Map(),busyFilter=false;
@@ -179,11 +182,14 @@ function layout(){
 }
 function route(id,back=false){if(!navs[id]&&!byFolder.has(id))id='all';if(!back&&now!==id){order.splice(pos+1);order.push(id);pos++}now=id;
  if(prefs.nav==='top')$('folderQuery').value='';
- if(byFolder.has(id)){topFolded=false;selectedRoot=id;for(let r=byFolder.get(id);r;r=byFolder.get(r.parent))expanded.add(r.path)}
+ if(byFolder.has(id)){topFolded=false;selectedRoot=id}
  $('query').value='';kind=pageKinds.get(id)||'all';render(true)}
 function listFor(id){if(id==='all')return db.items;if(id==='fav')return state.stars.map(p=>itemsByPath.get(p)).filter(Boolean);if(id==='recent')return state.recent.map(p=>itemsByPath.get(p)).filter(Boolean);
  const root=byFolder.get(id)?.root;
  const prefix=id.replace(/[\\/]$/,'')+'\\';return db.items.filter(r=>r.root===root&&(r.dir===id||r.dir.startsWith(prefix)||r.dir.startsWith(id+'/')))}
+function hasOpenRoot(){
+ return (childMap.get('')||[]).some(r=>expanded.has(r.path)&&childMap.has(r.path))
+}
 function tree(){
  const q=$('folderQuery').value.trim().toLowerCase(),side=prefs.nav!=='top',roots=childMap.get('')||[];
  const chain=[];for(let f=byFolder.get(now);f;f=byFolder.get(f.parent))chain.unshift(f);
@@ -207,7 +213,9 @@ function tree(){
     if(q)sub.forEach(x=>node(x,level+1));
     return
    }
-   if(!q||r.name.toLowerCase().includes(q))out+='<button class="nav '+(now===r.path?'chosen':'')+'" data-route="'+esc(r.path)+'" title="'+esc(r.path)+'" style="padding-left:'+(11+Math.min(level,6)*13)+'px"><span class="arrow" data-branch="1">'+(sub.length?ic(open?'chevron-down':'chevron-right'):'')+'</span>'+ic(level?'folder':'folder-open')+'<span class="label">'+esc(r.name)+'</span><small>'+(counts.get(r.path)||0)+'</small></button>';
+   const branch=sub.length?' aria-expanded="'+open+'"':'';
+   const tip=sub.length?' title="'+(open?'收起':'展开')+'子目录"':'';
+   if(!q||r.name.toLowerCase().includes(q))out+='<button class="nav '+(now===r.path?'chosen':'')+'" data-route="'+esc(r.path)+'" title="'+esc(r.path)+'"'+branch+' style="padding-left:'+(11+Math.min(level,6)*13)+'px"><span class="arrow" data-branch="1"'+tip+'>'+(sub.length?ic(open?'chevron-down':'chevron-right'):'')+'</span>'+ic(level?'folder':'folder-open')+'<span class="label">'+esc(r.name)+'</span><small>'+(counts.get(r.path)||0)+'</small></button>';
    if(q||open)sub.forEach(x=>node(x,level+1))
   }
   roots.forEach(r=>node(r,0));if(more)out+=moreFolders;out+=sites;
@@ -226,6 +234,9 @@ function tree(){
   }
  }
  $('foldTop').hidden=!chain.length||!childMap.has(chain[0].path);
+ $('fold').title=hasOpenRoot()?'收起所有目录':'展开所有目录';
+ $('fold').setAttribute('aria-label',$('fold').title);
+ $('fold').disabled=childMap.size<=1;
  $('foldTop').innerHTML=ic(topFolded?'chevrons-down':'chevrons-up');
  $('folders').hidden=!out;$('folders').innerHTML=out;
  const scroll=$('quick').scrollLeft;$('quick').innerHTML=quick;$('quick').scrollLeft=scroll;icons($('side'));
@@ -237,7 +248,8 @@ function indexData(data,force=false){
  force=force||data.force;
  $('empty').classList.remove('scanning');
  db=data;itemsByPath=new Map(db.items.map(r=>[r.path,r]));byFolder=new Map(db.folders.map(r=>[r.path,r]));childMap=new Map();counts=new Map();
- for(const r of db.folders){if(!childMap.has(r.parent))childMap.set(r.parent,[]);childMap.get(r.parent).push(r);if(!r.parent&&!nodes.includes(r.path)){nodes.push(r.path);expanded.add(r.path)}}
+ for(const r of db.folders){if(!childMap.has(r.parent))childMap.set(r.parent,[]);childMap.get(r.parent).push(r)}
+ if(!data.partial)for(const path of expanded)if(!byFolder.has(path))expanded.delete(path);
  for(const [parent,children] of childMap)if(parent)children.sort((a,b)=>cmp.compare(a.name,b.name));
  for(const r of db.items)counts.set(r.dir,1+(counts.get(r.dir)||0));for(const f of [...db.folders].reverse())if(f.parent)counts.set(f.parent,(counts.get(f.parent)||0)+(counts.get(f.path)||0));
  if(!navs[now]&&!byFolder.has(now)){now='all';order=['all'];pos=0}
@@ -345,10 +357,37 @@ function tile(r,i,q){
 // A native player owns a shadow tree and a media pipeline. Mount only around
 // the viewport, keep the current track alive, and remember paused positions.
 const audioPositions=new Map();
+const removing=new Set();
+api.onRemoval?.(({file,stage})=>{
+ const prepare=stage==='prepare';
+ if(prepare)removing.add(file);else removing.delete(file);
+ if(prepare&&viewerItem?.path===file){stopViewer();view.close()}
+ if(!prepare&&stage!=='cancelled'){
+  audioPositions.delete(file);playback.forget(file);return
+ }
+ for(const card of grid.children){
+  const item=entry(card);
+  if(!item||item.path!==file)continue;
+  const cover=qs('.audioCover',card);
+  if(!cover)continue;
+  if(!prepare){
+   if(cover.classList.contains('nearby'))attachPlayer(cover);
+   continue
+  }
+  const m=qs('audio',cover);
+  if(!m)continue;
+  if(activeAudio===m)activeAudio=null;
+  m.pause();m.autoplay=false;
+  card.classList.remove('playing');
+  if(m.readyState>0)audioPositions.set(file,{mtime:item.mtime,size:item.size,time:m.ended?0:m.currentTime,
+   volume:m.volume,muted:m.muted,compatible:!!m.dataset.retry&&!m.error});
+  m.remove();m.removeAttribute('src');m.load()
+ }
+});
 const nativeAudio=new Set(['mp3','mp4','m4a','aac','ogg','opus','flac','wav']);
 function attachPlayer(cover){
  const existing=qs('audio',cover);if(existing)return existing;
- const r=entry(cover);if(!r||r.type!=='audio')return;
+ const r=entry(cover);if(!r||r.type!=='audio'||removing.has(r.path))return;
  const m=document.createElement('audio');
  m.controls=true;m.draggable=false;m.setAttribute('controlslist','nodownload');
  m.setAttribute('aria-label','试听 '+r.name);
@@ -734,7 +773,7 @@ function stopViewer(){
  $('stage').replaceChildren()
 }
 function preview(r){
- if(!r)return;silence();stopViewer();viewerItem=r;const i=visible.indexOf(r);if(!view.open)view.showModal();restoreToast();
+ if(!r||removing.has(r.path))return;silence();stopViewer();viewerItem=r;const i=visible.indexOf(r);if(!view.open)view.showModal();restoreToast();
  $('viewerHead').innerHTML=btn('prev','chevron-left','上一项')+btn('next','chevron-right','下一项')+'<small>'+(i+1)+' / '+visible.length+'</small><b>'+esc(r.name)+'</b><span class="space"></span>'+btn('fav','star','收藏 · D','icon '+(starSet.has(r.path)?'heart':''))+btn('close-view','x','关闭 · Esc');
  $('viewerFoot').innerHTML='<div class="truncate" title="'+esc(r.path)+'">'+esc(r.path)+'</div><small>'+fmt(r.size)+'</small><button data-op="locate">'+ic('folder-open')+'目录</button><button data-op="open">'+ic('external-link')+'打开原件</button><button data-op="copy" class="primary">'+ic('copy')+'复制素材</button>';
  const stage=$('stage'),tag=r.type==='asset'?'img':r.type,media=document.createElement(tag);
@@ -1102,7 +1141,11 @@ async function perform(op,r,el){
  if(op==='fold-top'){topFolded=!topFolded;tree();return}
  if(op==='more-folders'){folderLimit+=240;tree();return}
  if(op==='all')return route('all');
- if(op==='fold'){if(expanded.size)expanded.clear();else expanded=new Set(db.folders.map(f=>f.path));return tree()}
+ if(op==='fold'){
+  if(hasOpenRoot())expanded.clear();
+  else for(const id of childMap.keys())if(id)expanded.add(id);
+  return tree()
+ }
  if(op==='stop-scan'){await api.stopScan();return}
  if(op==='refresh'||op==='force'){if(op==='force')endModal();if(await refreshLibrary(op==='force'))toast(op==='force'?'已清理缓存并重新读取':'已刷新');return}
  if(op==='reset-query'){$('query').value='';filter();return}
@@ -1194,6 +1237,12 @@ document.addEventListener('keydown',e=>{
  if(k==='f'&&commandKey(e)&&!view.open){e.preventDefault();$('query').focus();$('query').select();return}
  if(e.target.matches('input:not(.pick),textarea,select,[contenteditable]')){if(k==='escape')e.target.blur();return}
  if(e.altKey||(!mac&&e.metaKey)||e.repeat)return;
+ if(e.target.matches('#folders button[aria-expanded]')&&['arrowleft','arrowright'].includes(k)){
+  e.preventDefault();
+  const id=e.target.dataset.route;
+  if(k==='arrowright')expanded.add(id);else expanded.delete(id);
+  tree();qa('#folders button').find(b=>b.dataset.route===id)?.focus({preventScroll:true});return
+ }
  if(k==='f5'||mac&&e.metaKey&&k==='r'){e.preventDefault();refreshLibrary(k==='r'?e.shiftKey:commandKey(e));return}
  if(!view.open&&k==='escape'&&batching){e.preventDefault();setBatch(false);return}
  if(!view.open&&commandKey(e)&&!e.shiftKey&&k==='a'){e.preventDefault();selectVisible(false);return}

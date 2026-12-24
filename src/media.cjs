@@ -132,6 +132,7 @@ async function rawPreview(file, length) {
 function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
   const converter = createConverter({ cacheDir, ffmpegPath });
   const pending = new Map();
+  const suspended = new Set(), streams = new Map();
   const queue = [];
   let running = 0, generation = 0, remoteRunning = 0;
   const remote = [];
@@ -147,6 +148,7 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
     }
   }
   function handle(file, mode, request) {
+    if (suspended.has(file)) return Promise.resolve(answer(409));
     // Throttle before lstat, not just before decoding. Otherwise fast wheel
     // scrolling can saturate every libuv I/O thread with obsolete SMB calls.
     if (mode !== 'thumb' || !isNetwork(file)) return serve(file, mode, request);
@@ -241,6 +243,8 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
   }
 
   async function serve(file, mode, request) {
+    const original = file;
+    if (suspended.has(original)) return answer(409);
     const method = (request?.method || 'GET').toUpperCase();
     if (!['GET', 'HEAD'].includes(method)) return answer(405, null, { Allow: 'GET, HEAD' });
     if (!['original', 'thumb', 'compatible'].includes(mode)) return answer(400);
@@ -254,7 +258,7 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
       if (request?.signal?.aborted) return answer(499);
       let stat = await fsp.lstat(file);
       if (!stat.isFile()) return answer(404);
-      if (request?.signal?.aborted) return answer(499);
+      if (request?.signal?.aborted || suspended.has(original)) return answer(499);
       let data = null;
       const converted = async target => {
         const output = await converter.convert(file, target, stat, request?.signal);
@@ -302,7 +306,15 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
       if (method === 'HEAD' || !size) return answer(range ? 206 : 200, null, headers);
       if (request?.signal?.aborted) return answer(499);
       if (data) return answer(range ? 206 : 200, data.subarray(start, end + 1), headers);
+      if (suspended.has(original)) return answer(409);
       const stream = fs.createReadStream(file, { start, end, signal: request?.signal });
+      if (!streams.has(original)) streams.set(original, new Set());
+      const opened = streams.get(original);
+      opened.add(stream);
+      stream.once('close', () => {
+        opened.delete(stream);
+        if (!opened.size) streams.delete(original);
+      });
       const body = Readable.toWeb(stream, { strategy: { highWaterMark: 2, size: () => 1 } });
       return answer(range ? 206 : 200, body, headers);
     } catch (error) {
@@ -310,6 +322,20 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
     }
   }
 
+  // Release only this original across windows. Blocking new requests prevents
+  // lazy preview or compatibility retries from reopening it during a dialog.
+  async function suspend(file) {
+    suspended.add(file);
+    const jobs = [converter.cancelFile(file)];
+    for (const stream of streams.get(file) || []) {
+      jobs.push(new Promise(resolve => stream.once('close', resolve)));
+      stream.destroy();
+    }
+    let timer;
+    try {
+      await Promise.race([Promise.all(jobs), new Promise(resolve => { timer = setTimeout(resolve, 1800); })]);
+    } finally { clearTimeout(timer); }
+  }
   async function clear() {
     generation++;
     const converted = await converter.clear();
@@ -331,7 +357,7 @@ function createMedia({ cacheDir, nativeImage, ffmpegPath }) {
     for (const job of remote.splice(0)) job.resolve(answer(499));
     converter.dispose();
   }
-  return { handle, clear, dispose, clipboardPng: converter.clipboardPng };
+  return { handle, clear, dispose, suspend, resume: file => suspended.delete(file), clipboardPng: converter.clipboardPng };
 }
 
 module.exports = { createMedia };

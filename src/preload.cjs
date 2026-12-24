@@ -11,7 +11,7 @@ api.drop=(files,outgoing)=>{
  }
  return ipcRenderer.invoke('drop',paths)
 };
-for(const [fn,channel] of Object.entries({onState:'state',onIndex:'indexed',onScan:'scan-progress',onUpdate:'update',onNotice:'notice',onPlayback:'playback',onExport:'export-start',onExportEnd:'export-end'})){
+for(const [fn,channel] of Object.entries({onState:'state',onIndex:'indexed',onScan:'scan-progress',onUpdate:'update',onNotice:'notice',onPlayback:'playback',onExport:'export-start',onExportEnd:'export-end',onRemoval:'removal'})){
  api[fn]=cb=>{const sub=(_,value)=>cb(value);ipcRenderer.on(channel,sub);return ()=>ipcRenderer.removeListener(channel,sub)}
 }
 contextBridge.exposeInMainWorld('api',api);

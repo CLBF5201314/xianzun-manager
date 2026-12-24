@@ -23,6 +23,8 @@ internal static class LibraryIndex {
     static extern bool FindClose(IntPtr handle);
     [DllImport("kernel32.dll", CharSet=CharSet.Unicode, SetLastError=true)]
     static extern uint GetFileAttributesW(string path);
+    [DllImport("kernel32.dll", CharSet=CharSet.Unicode)]
+    static extern uint GetDriveTypeW(string root);
     static readonly IntPtr Invalid = new IntPtr(-1);
     static readonly HashSet<string> Excluded = new HashSet<string>(new[] {
         ".", "..", ".git", "$RECYCLE.BIN", "System Volume Information"
@@ -36,6 +38,11 @@ internal static class LibraryIndex {
         public string Path, Name;
     }
     static int Main(string[] args) {
+        if (args.Length == 2 && args[0] == "--network-volume") {
+            if (args[1].Length != 3 || !Char.IsLetter(args[1][0]) || !args[1].EndsWith(":\\")) return 2;
+            Console.WriteLine(GetDriveTypeW(args[1]) == 4 ? "remote" : "other");
+            return 0;
+        }
         if (args.Length != 2 || !System.IO.Path.IsPathRooted(args[0])) return 2;
         var extensions = new HashSet<string>(args[1].Split(','), StringComparer.OrdinalIgnoreCase);
         string root = args[0];

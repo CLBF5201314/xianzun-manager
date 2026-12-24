@@ -90,8 +90,14 @@ function createCatalog({ helper, publish, progress, watch, failure, engine = cre
     }
     timer = setTimeout(flush, /^\\\\/.test(root) ? 2200 : 850);
   }
+  function forget(file) {
+    cancel(false);
+    engine.forget(file);
+    const items = snapshot.items.filter(row => row.path !== file);
+    if (items.length !== snapshot.items.length) apply({ ...snapshot, items });
+  }
   function close() { closed = true; clearTimeout(timer); cancel(false); }
-  return { scan, configure, cancel, changed, close, get current() { return current; },
+  return { scan, configure, cancel, changed, close, forget, get current() { return current; },
     get loaded() { return loaded; }, get data() { return snapshot; } };
 }
 

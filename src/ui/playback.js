@@ -163,6 +163,7 @@ window.createPlayback = function createPlayback({api, grid, view, entry, error, 
   return {
     start(snapshot){reset(snapshot);api.onPlayback?.(receive);api.onExport?.(pauseForDrag)},
     bind, badge, close, set, pauseForDrag, syncCard,
+    forget:file=>resume.delete(file),
     pausedByDrag:m=>dragPaused.has(m),
     isOpen:()=>!strip.hidden,
     global:()=>rate,

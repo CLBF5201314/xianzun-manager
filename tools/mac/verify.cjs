@@ -44,6 +44,7 @@ async function verify(){
   run(media,['-nostdin','-v','error','-f','lavfi','-i','anullsrc=r=16000:cl=mono','-t','1',file]);
   const records=run(path.join(res,'LibraryIndex'),[library,'png,wav,mp4']);
   assert.match(records,/^d\t0\t-1\t\nf\t0\t/);
+  assert.equal(run(path.join(res,'LibraryIndex'),['--network-volume',file]).trim(),'other');
   assert.equal(execFileSync(path.join(res,'ClipboardBridge'),['--fixture-batch'],
     {encoding:'utf8',input:file,timeout:10000}),'verified');
   const profile=path.join(temp,'profile');fs.mkdirSync(profile);
@@ -125,10 +126,21 @@ async function verify(){
       return {pixels:images.map(i=>i.naturalWidth),brand:document.querySelector('.brand img').getBoundingClientRect().x};
     })()`);
     assert.deepEqual(about,{pixels:[671,887,1024],brand:90});
-    fs.writeFileSync(path.join(library,'新增.wav'),fs.readFileSync(file));
+    const childFolder=path.join(library,'子目录');
+    fs.mkdirSync(childFolder);
+    fs.writeFileSync(path.join(childFolder,'新增.wav'),fs.readFileSync(file));
     let count=0;
     for(let i=0;i<45&&count!==2;i++){await wait(200);count=await evaluate("document.querySelectorAll('.tile').length")}
     assert.equal(count,2,'packaged directory watcher');
+    const folders=await evaluate('('+function(){
+      const rows=()=>document.querySelectorAll('#folders [data-route]').length;
+      const first=rows();
+      document.querySelector('#folders .arrow').click();
+      const opened=rows();
+      document.querySelector('#folders .arrow').click();
+      return {first,opened,closed:rows()};
+    }.toString()+')()');
+    assert.deepEqual(folders,{first:1,opened:2,closed:1});
     for(let i=0;i<60;i++)fs.copyFileSync(file,path.join(library,'测试'+i+'.wav'));
     for(let i=0;i<65&&count!==62;i++){await wait(200);count=await evaluate("document.querySelectorAll('.tile').length")}
     assert.equal(count,62,'packaged scrolling fixture');
@@ -165,7 +177,7 @@ async function verify(){
     }.toString()+')()');
     assert.deepEqual(speed,{rate:1.5,media:1.5,closed:true});
     console.log(JSON.stringify({verified:true,arch:process.arch,version:pkg.version,
-      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,leftSidebar,skins,about,positions,speed}));
+      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,leftSidebar,skins,about,positions,speed,folders}));
   }finally{
     socket?.close();
     if(child.exitCode===null)child.kill('SIGTERM');

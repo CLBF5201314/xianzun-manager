@@ -109,6 +109,34 @@ test('最多同时扫描两个根目录，更新按目录复用，单个离线�
   assert.equal(engine.retain([next[0]]).items.length,1);
 });
 
+test('删除后切换嵌套素材库且取消重扫，父目录缓存不会带回旧条目', async () => {
+  const parent = root('parent'), child = { ...root('child'), path: path.join(parent.path,'nested') };
+  const removed = path.join(child.path,'one.png');
+  let reads = 0;
+  const engine = createScanEngine({helper:'fake',read:async (_, source, out) => {
+    reads++;
+    fill(source,out);
+    if (source.path === parent.path) {
+      out.folders.push({name:'nested',path:child.path,root:parent.path,parent:parent.path});
+      out.items.push({path:removed,dir:child.path,root:parent.path});
+    }
+  }});
+  const snapshots = [];
+  const catalog = createCatalog({engine,watch:()=>{},failure:assert.fail,progress:()=>{},
+    publish:data=>snapshots.push(data.items.map(row=>row.path))});
+  await catalog.scan([parent,child]);
+  assert.equal(snapshots[0].length,2);
+  const pending = catalog.scan([parent,child]);
+  catalog.forget(removed);
+  await pending;
+  assert.equal(catalog.data.items.length,1);
+  const before = reads;
+  await catalog.configure([parent],false);
+  assert.equal(reads,before,'复用已完成的父目录索引');
+  assert.ok(snapshots.slice(1).every(items=>items.length===1&&!items.includes(removed)));
+  catalog.close();
+});
+
 test('保存先返回，晚到的旧扫描不会覆盖新目录，停止后保留已完成的索引', async () => {
   const pending = new Map(), events = [], snapshots = [];
   const engine = createScanEngine({helper:'fake',read:async (_file, source, out) => {

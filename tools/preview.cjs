@@ -351,6 +351,7 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
       await bulkRemoval(page);
     } else {
       assert.ok(seen.size>0&&info.decoded>0,name+' 未加载素材图');
+      if(nav!=='top')await folderExpansion(page,data,name);
       if(name==='light') await interaction(page,data);
       if(name!=='top')await speedInteraction(page,name);
       if(['light','compact','dark'].includes(name)) await batchInteraction(page,data,name);
@@ -385,6 +386,53 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
   } finally {await ctx.close();}
 }
 
+async function folderExpansion(page,data,name){
+  const nodes=page.locator('#folders [data-route]');
+  const root=page.locator('#folders [data-route]').filter({hasText:'镜头素材'});
+  const music=page.locator('#folders [data-route]').filter({hasText:'音乐与音效'});
+  assert.equal(await nodes.count(),2,'启动仅显示总文件夹');
+  assert.equal(await root.getAttribute('aria-expanded'),'false');
+  await root.locator('.label').click();
+  assert.equal(await nodes.count(),2,'选中总目录不应自动展开');
+  await root.locator('.arrow').click();
+  assert.equal(await nodes.count(),4);
+  await music.locator('.label').click();
+  assert.equal(await music.getAttribute('aria-expanded'),'false');
+  assert.equal(await root.getAttribute('aria-expanded'),'true');
+  await page.evaluate(d=>window.__previewIndex(d),data);
+  assert.equal(await nodes.count(),4,'刷新保留用户展开的目录');
+  await page.fill('#folderQuery','环境声');
+  assert.equal(await nodes.count(),1);
+  await nodes.first().click();
+  await page.fill('#folderQuery','');
+  assert.equal(await music.getAttribute('aria-expanded'),'false','搜索不能改变展开记录');
+  await music.press('ArrowRight');
+  assert.equal(await nodes.count(),6);
+  await root.press('ArrowLeft');
+  assert.equal(await nodes.count(),4);
+  assert.equal(await music.getAttribute('aria-expanded'),'true');
+  await page.locator('#fold').click();assert.equal(await nodes.count(),2);
+  await page.locator('#fold').click();assert.equal(await nodes.count(),data.folders.length);
+  await root.locator('.arrow').click();
+  await music.locator('.arrow').click();
+  assert.equal(await nodes.count(),2);
+  assert.equal(await page.locator('#fold').getAttribute('title'),'展开所有目录','不可见的子目录不应阻止一键展开');
+  await page.locator('#fold').click();assert.equal(await nodes.count(),data.folders.length);
+  await page.locator('#fold').click();assert.equal(await nodes.count(),2);
+  await page.locator('#quick [data-route=all]').click();
+  if(name==='light'){
+    await root.locator('.arrow').click();assert.equal(await nodes.count(),4);
+    const other=await page.context().newPage();
+    try{
+      await other.goto(origin+'/index.html');await other.locator('.tile').first().waitFor();
+      assert.equal(await other.locator('#folders [data-route]').count(),2);
+    }finally{await other.close()}
+    assert.equal(await nodes.count(),4);
+    await root.locator('.arrow').click();
+  }
+  console.log('PASS collapsed roots, independent manual expansion, refresh, search, keyboard and fold-all',name);
+}
+
 async function navigationMemory(page,name){
   // The fixture is a list of names only. No network share is mounted.
   function index(){
@@ -416,7 +464,9 @@ async function navigationMemory(page,name){
   await page.evaluate(index);
   await go('全部素材');await kind('all');
   const all=await scroll(7123);
-  await go('浏览定位测试');await go('古风');await at(0);
+  await go('浏览定位测试');
+  if(name!=='top')await page.locator('#folders [aria-expanded=false] .arrow').first().click();
+  await go('古风');await at(0);
   const a=await scroll(1327);
   await go('搞笑');await at(0);
   const b=await scroll(455);
@@ -500,6 +550,7 @@ async function navigationMemory(page,name){
     try{
       await other.goto(origin+'/index.html');await other.locator('.tile').first().waitFor();
       await other.evaluate(index);
+      await other.locator('#folders [aria-expanded=false] .arrow').first().click();
       await other.locator('#folders').getByText('长列表',{exact:true}).first().click();
       assert.equal(await other.locator('#scroller').evaluate(s=>s.scrollTop),0,'新窗口不继承旧窗口的位置');
     }finally{await other.close()}
@@ -530,8 +581,12 @@ async function largeLibrary(page){
   });
   const tiles=page.locator('#grid .tile'),scroller=page.locator('#scroller');
   assert.ok(stats.mounted>0&&stats.mounted<90&&stats.tree<260,JSON.stringify(stats));
+  assert.equal(stats.tree,1,'大素材库也必须默认收起');
+  await page.locator('#folders [aria-expanded=false] .arrow').click();
+  const firstBatch=await page.locator('#folders .nav').count();
+  assert.ok(firstBatch>200&&firstBatch<260);
   await page.locator('#folders [data-op=more-folders]').click();
-  assert.ok(await page.locator('#folders .nav').count()>stats.tree);
+  assert.ok(await page.locator('#folders .nav').count()>firstBatch);
   await page.locator('#startBatch').click();
   await page.locator('#grid .tile[data-index="0"] .pick').check();
   await scroller.evaluate(s=>{s.scrollTop=s.scrollHeight});
