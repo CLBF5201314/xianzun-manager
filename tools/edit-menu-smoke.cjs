@@ -12,6 +12,11 @@ module.exports=async function editMenuSmoke(wc){
   const attached=debug.isAttached();
   const original=Menu.prototype.popup,backups=new Map();
   let latest,privateText='',copyCalls=0;
+  // Copy and cut below use a private clipboard. Chromium would otherwise
+  // derive canPaste from an unrelated (possibly empty) system clipboard.
+  const privateClipboard=(_event,params)=>{
+    if(params.isEditable)params.editFlags.canPaste=privateText.length>0;
+  };
   const selection=()=>js("(()=>{const el=document.activeElement;return el.value.slice(el.selectionStart,el.selectionEnd)})()");
   const value=id=>js('document.getElementById('+JSON.stringify(id)+').value');
   const replace=(name,fn)=>{
@@ -46,11 +51,12 @@ module.exports=async function editMenuSmoke(wc){
   try{
     if(!attached)debug.attach('1.3');
     Menu.prototype.popup=function(params){latest={menu:this,params}};
+    wc.prependListener('context-menu',privateClipboard);
     replace('copy',()=>{pending=selection().then(text=>{copyCalls++;privateText=text})});
     replace('cut',()=>{pending=selection().then(text=>{privateText=text;wc.delete()})});
     replace('paste',()=>{pending=wc.insertText(privateText)});
     await go('query');
-    assert.ok(!enabled('cut')&&!enabled('copy'));
+    assert.ok(!enabled('cut')&&!enabled('copy')&&!enabled('paste'));
     latest.params.callback();
     await wc.insertText('我的');await wait(170);
     await js("document.getElementById('query').select()");
@@ -59,7 +65,8 @@ module.exports=async function editMenuSmoke(wc){
     assert.ok(enabled('cut')&&enabled('copy')&&enabled('delete'));
     await use('copy');assert.equal(copyCalls,1);assert.equal(privateText,'我的');
     await go('query');await use('cut');assert.equal(await value('query'),'');
-    await go('query');await use('paste');assert.equal(await value('query'),'我的');
+    await go('query');assert.ok(enabled('paste')&&!enabled('cut')&&!enabled('copy'));
+    await use('paste');assert.equal(await value('query'),'我的');
     await go('query');await use('selectAll');assert.equal(await selection(),'我的');
     await go('query');await use('delete');assert.equal(await value('query'),'');
     await go('query');await use('undo');assert.equal(await value('query'),'我的');
@@ -76,6 +83,7 @@ module.exports=async function editMenuSmoke(wc){
     await js("document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',bubbles:true}));document.getElementById('scroller').focus()");
     console.log('PASS native context menus: empty and selected search, 7 text actions, folder and URL, separate asset menu');
   }finally{
+    wc.removeListener('context-menu',privateClipboard);
     Menu.prototype.popup=original;
     for(const [key,desc] of backups)if(desc)Object.defineProperty(wc,key,desc);else delete wc[key];
     if(!attached&&debug.isAttached())debug.detach();
