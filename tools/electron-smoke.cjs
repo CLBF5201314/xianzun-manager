@@ -289,6 +289,15 @@ async function checks(wc){
     await wait(150);
     assert.equal(await top(),folderTop);
     console.log('PASS Electron independent all / folder positions, back and forward',allTop,folderTop);
+    // Switch during a native wheel gesture. Chromium can commit its final
+    // displacement after the new page has already been mounted.
+    await debug.sendCommand('Input.dispatchMouseEvent',{type:'mouseWheel',x:mouseAt.x+50,y:mouseAt.y+80,deltaX:0,deltaY:950});
+    const departed=await js("(()=>{const old=document.getElementById('scroller'),y=old.scrollTop;document.querySelector('[data-op=back]').click();old.scrollBy(0,950);return y})()");
+    await js("new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve(true))))");
+    assert.equal(await top(),allTop,'a late wheel event must not scroll the destination');
+    await js("document.querySelector('[data-op=forward]').click()");
+    assert.equal(await top(),departed,'restore the position actually visible on departure');
+    console.log('PASS pending wheel isolated from the next page',departed,allTop);
     await js("document.querySelector('[data-kind=audio]').click();document.querySelector('#scroller').scrollTop=0");
     await until(audioAt(0)+"?.playbackRate===1.25&&"+audioAt(1)+"?.playbackRate===2");
     const created=new Promise(resolve=>app.once('browser-window-created',(_event,win)=>{

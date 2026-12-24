@@ -50,7 +50,8 @@ let state,prefs,db={items:[],folders:[],errors:[]},now='all',kind='all',order=['
 let savingRoots=false,copyingBatch=false,scanId=0,cancelledScan=0,importAfterScan=null;
 let metrics=null,virtual=false,frame=0,band='',folderLimit=240;
 let byFolder=new Map(),childMap=new Map(),counts=new Map(),starSet=new Set(),itemsByPath=new Map(),busyFilter=false;
-const selection=new Set(),scroller=$('scroller');
+const selection=new Set();
+let scroller=$('scroller'),probeAudio,probeRemote;
 const playback=window.createPlayback({api,grid,view,entry,error,onClose:scheduleAnnouncement});
 // Owned by this renderer only. Capture the rendered view, since inputs can
 // already contain a different folder, filter or a pending search string.
@@ -292,7 +293,8 @@ function filter(preserve=false,rebuildTree=false){
  if(!q){if(kind==='all')pageKinds.delete(now);else pageKinds.set(now,kind)}
  const store=q?searchPositions:pagePositions;
  const key=JSON.stringify([all?'global':now,kind,q]);
- preserve=preserve&&displayedView?.key===key;
+ const switching=displayedView!==null&&displayedView.key!==key;
+ preserve=preserve&&displayedView!==null&&!switching;
  if(!preserve)rememberPosition();
  displayedView={key,store,query:q};
  if(rebuildTree)tree();
@@ -311,8 +313,11 @@ function filter(preserve=false,rebuildTree=false){
  visible=rows;
  current=preserve&&current?itemsByPath.get(current.path):null;
  const target=preserve?0:positionFor(rows,store.get(key));
- if((rows.length>120||db.partial&&rows.length>40||virtual&&preserve&&rows.length)&&metrics)windowGrid(previous,q,preserve,target);
- else if(virtual||!preserve||!previous.length||!rows.length||!grid.childElementCount)paint(q,target);
+ const windowed=metrics&&(rows.length>120||db.partial&&rows.length>40||virtual&&preserve&&rows.length);
+ const rebuild=!preserve||!windowed&&(virtual||!previous.length||!rows.length||!grid.childElementCount);
+ if(rebuild)clearCards(switching);
+ if(windowed)windowGrid(previous,q,preserve,target);
+ else if(rebuild)paint(q,target);
  else reconcile(previous,q);
  $('status').textContent=rows.length.toLocaleString()+' 项　·　'+fmt(rows.reduce((n,r)=>n+r.size,0));
  $('errorInfo').hidden=!db.errors.length;updateBatchBar();
@@ -371,17 +376,17 @@ function releasePlayer(cover){
  m.remove();m.removeAttribute('src');m.load();
  qs('.mediaHint',cover).hidden=true
 }
-const probeAudio=new IntersectionObserver(entries=>{
+function nearbyAudio(entries){
  for(const {target,isIntersecting} of entries){
   if(!target.isConnected)continue;
   target.classList.toggle('nearby',isIntersecting);
   if(isIntersecting)attachPlayer(target);else releasePlayer(target)
  }
-},{root:scroller,rootMargin:'420px 0px'});
+}
 // Start network previews only after a card settles near the viewport.
 // A fast pass over hundreds of videos should create no thumbnail backlog.
 const remoteTimers=new WeakMap();
-const probeRemote=new IntersectionObserver(entries=>{
+function nearbyRemote(entries){
  for(const {target,isIntersecting} of entries){
   clearTimeout(remoteTimers.get(target));
   if(!isIntersecting||!target.isConnected)continue;
@@ -391,7 +396,31 @@ const probeRemote=new IntersectionObserver(entries=>{
    target.src=target.dataset.remote;delete target.dataset.remote
   },140))
  }
-},{root:scroller,rootMargin:'100px 0px'});
+}
+const viewportResize=new ResizeObserver(()=>{layout();scheduleGrid()});
+function bindViewport(){
+ probeAudio=new IntersectionObserver(nearbyAudio,{root:scroller,rootMargin:'420px 0px'});
+ probeRemote=new IntersectionObserver(nearbyRemote,{root:scroller,rootMargin:'100px 0px'});
+ viewportResize.observe(scroller);
+ scroller.addEventListener('scroll',onGridScroll,{passive:true});
+ scroller.addEventListener('wheel',onGridWheel,{passive:false})
+}
+function clearCards(switching){
+ probeAudio.disconnect();probeRemote.disconnect();silence(true);audioPositions.clear();grid.replaceChildren();
+ if(!switching)return;
+ // A pending native wheel gesture can commit after a route change, even
+ // after assigning scrollTop=0. Give the next view its own scroll target.
+ // Retain only the offset/anchor per view, never a hidden grid of players.
+ if(frame){cancelAnimationFrame(frame);frame=0}
+ viewportResize.unobserve(scroller);
+ scroller.removeEventListener('scroll',onGridScroll);
+ scroller.removeEventListener('wheel',onGridWheel);
+ const next=scroller.cloneNode(false);
+ next.append(...scroller.childNodes);
+ scroller.replaceWith(next);
+ scroller=next;
+ bindViewport()
+}
 function observeCards(fragment){
  for(const cover of qa('.audioCover',fragment))probeAudio.observe(cover);
  for(const img of qa('img[data-remote]',fragment))probeRemote.observe(img)
@@ -427,9 +456,7 @@ function windowGrid(previous,q,preserve,target){
  ++paintId;band='';
  const top=scroller.scrollTop,{columns,stride}=metrics;
  let offset=0;
- if(!preserve){
-  probeAudio.disconnect();probeRemote.disconnect();silence(true);audioPositions.clear();grid.replaceChildren()
- }else{
+ if(preserve){
   const next=new Map(visible.map((r,i)=>[r.path,i]));
   const first=Math.floor(top/stride)*columns;
   let anchored=false;
@@ -496,7 +523,7 @@ function scheduleGrid(){
 function paint(q,target){
  virtual=false;band='';grid.classList.remove('virtual');grid.style.height='';
  grid.dataset.query=q;
- const pid=++paintId;probeAudio.disconnect();probeRemote.disconnect();silence(true);audioPositions.clear();grid.replaceChildren();$('empty').hidden=!!visible.length;
+ const pid=++paintId;$('empty').hidden=!!visible.length;
  if(!visible.length){
   const first=!db.folders.length&&now==='all'&&!q,records=['fav','recent'].includes(now);
   const title=q?'找不到匹配的素材':first?(state.roots.length?'没有可用的素材库':'添加第一个素材库'):now==='fav'?'还没有收藏':now==='recent'?'还没有使用记录':'这里还没有'+(kind==='all'?'素材':modes[kind][0]);
@@ -1159,8 +1186,8 @@ document.addEventListener('change',async e=>{
  if(!['theme','size','bg','fit'].includes(k))render()
 });
 // Scroll notifications may arrive after a click already opened a menu at the new position.
-$('scroller').addEventListener('scroll',e=>{if(!pop.hidden&&e.target.scrollTop!==menuScrollTop)closePop();scheduleGrid()},{passive:true});
-$('scroller').addEventListener('wheel',e=>{if(!commandKey(e))return;e.preventDefault();setPref('size',Math.max(1,Math.min(9,+prefs.size+(e.deltaY<0?1:-1))))},{passive:false});
+function onGridScroll(e){if(!pop.hidden&&e.target.scrollTop!==menuScrollTop)closePop();scheduleGrid()}
+function onGridWheel(e){if(!commandKey(e))return;e.preventDefault();setPref('size',Math.max(1,Math.min(9,+prefs.size+(e.deltaY<0?1:-1))))}
 document.addEventListener('keydown',e=>{
  const k=e.key.toLowerCase();if(dialog.open){if(k==='enter'&&e.target.id==='newName')qs('[data-op=do-rename]',dialog).click();return}
  if(!pop.hidden){if(k==='escape')closePop();return}
@@ -1230,8 +1257,8 @@ async function init(){
   for(const el of qa('[title]'))el.title=wording(el.title)
  }
  const options={};for(const [key,name] of Object.entries(sortNames)){options[key+'-asc']=name+'升序';options[key+'-desc']=name+'降序'}$('sort').innerHTML=opt(options,prefs.sort);
- apply();updateUI();api.onState(refreshState);api.onIndex(indexData);api.onScan?.(scanProgress);api.onNotice(toast);
- new ResizeObserver(()=>{layout();scheduleGrid()}).observe($('scroller'));window.addEventListener('resize',()=>{apply();closePop()});
+ apply();bindViewport();updateUI();api.onState(refreshState);api.onIndex(indexData);api.onScan?.(scanProgress);api.onNotice(toast);
+ window.addEventListener('resize',()=>{apply();closePop()});
  await refreshLibrary(false,true)
 }
 init().catch(error);

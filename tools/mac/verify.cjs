@@ -133,17 +133,19 @@ async function verify(){
     for(let i=0;i<65&&count!==62;i++){await wait(200);count=await evaluate("document.querySelectorAll('.tile').length")}
     assert.equal(count,62,'packaged scrolling fixture');
     const positions=await evaluate('('+function(){
-      const s=document.getElementById('scroller');
-      s.scrollTop=943;
-      const first=s.scrollTop;
+      const viewport=()=>document.getElementById('scroller');
+      const old=viewport();
+      old.scrollTop=943;
+      const first=old.scrollTop;
       document.querySelector('#folders [data-route]').click();
-      const start=s.scrollTop;
-      s.scrollTop=411;
-      const second=s.scrollTop;
+      old.scrollBy(0,780);
+      const start=viewport().scrollTop;
+      viewport().scrollTop=411;
+      const second=viewport().scrollTop;
       document.querySelector('[data-op=back]').click();
-      const back=s.scrollTop;
+      const back=viewport().scrollTop;
       document.querySelector('[data-op=forward]').click();
-      return {first,start,second,back,forward:s.scrollTop};
+      return {first,start,second,back,forward:viewport().scrollTop};
     }.toString()+')()');
     assert.ok(positions.first>positions.second&&positions.second>0);
     assert.equal(positions.start,0);

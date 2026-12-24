@@ -389,7 +389,7 @@ async function navigationMemory(page,name){
   // The fixture is a list of names only. No network share is mounted.
   function index(){
     const root='\\\\fixture.invalid\\浏览定位测试',folders=[{path:root,name:'浏览定位测试',root,parent:''}],items=[];
-    for(const [name,count] of [['古风',62],['搞笑',32],['长列表',2000]]){
+    for(const [name,count] of [['古风',62],['搞笑',32],['长列表',2000],['未浏览',93],['另一个长列表',321]]){
       const dir=root+'\\'+name;
       folders.push({name,path:dir,parent:root,root});
       for(let i=0;i<count;i++){
@@ -421,6 +421,27 @@ async function navigationMemory(page,name){
   await go('搞笑');await at(0);
   const b=await scroll(455);
   await go('古风');await at(a);
+  // A wheel tick already dispatched on the old view must not shift a fresh
+  // folder or one that has its own non-zero offset. Cover both grid modes.
+  async function switchWithMomentum(label,expected){
+    await page.evaluate(label=>{
+      const old=document.getElementById('scroller');
+      const to=[...document.querySelectorAll('#folders .label')].find(n=>n.textContent===label);
+      to.click();
+      requestAnimationFrame(()=>old.scrollBy(0,819));
+    },label);
+    await at(expected);
+    assert.equal(await page.locator('#name').innerText(),label);
+  }
+  await switchWithMomentum('未浏览',0);
+  const mid=await scroll(1133);
+  await switchWithMomentum('搞笑',b);
+  await switchWithMomentum('另一个长列表',0);
+  const otherDeep=await scroll(13713);
+  await switchWithMomentum('未浏览',mid);
+  await switchWithMomentum('另一个长列表',otherDeep);
+  await switchWithMomentum('搞笑',b);
+  await switchWithMomentum('古风',a);
   await page.locator('[data-op=back]').click();await at(b);
   await page.locator('[data-op=forward]').click();await at(a);
   await go('古风');await at(a);
@@ -431,7 +452,7 @@ async function navigationMemory(page,name){
   assert.equal(await page.locator('#types .selected').getAttribute('data-kind'),'audio');
   await kind('all');await at(a);
   const bottom=await scroll(1e7);
-  await go('长列表');const deep=await scroll(33077);
+  await go('长列表');await at(0);const deep=await scroll(33077);
   await go('古风');await at(bottom);
   await go('长列表');await at(deep);
   await page.locator('#scope').selectOption('here');
@@ -486,7 +507,7 @@ async function navigationMemory(page,name){
     await go('搞笑');await scroll(149);await go('长列表');await at(saved);
     await list.evaluate(s=>s.scrollTop=0);await go('搞笑');await at(149);await go('长列表');await at(0);
   }
-  console.log('PASS per-window navigation, folders, filters, history, search and quick pages',name);
+  console.log('PASS per-window navigation, pending wheel, folders, filters, history, search and quick pages',name);
 }
 
 async function largeLibrary(page){
