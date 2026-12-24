@@ -202,3 +202,52 @@ dialog{border:1px solid var(--line);border-radius:18px;box-shadow:0 22px 70px #0
 .versionDialog .dFoot #skipUpdate{color:var(--muted);background:none;box-shadow:none;border:0;padding:0 3px}
 .versionDialog .dFoot #skipUpdate:hover{color:var(--text)}
 @media(prefers-reduced-motion:reduce){.prefLine .switch,.prefLine .switch:before{transition:none}}
+/* Match the filter bar. Only an explicitly selected speed changes colour. */
+html{--speed-ink:#7443cd}
+html.dark{--speed-ink:#c4a5ff}
+.tools{container:toolbar / inline-size;position:relative;z-index:3}
+#speedGroup,#speedStrip{display:flex;align-items:center;padding:3px;gap:2px;background:var(--field);border-radius:9px}
+#speedGroup{position:relative;flex:none;margin-left:6px}
+#speedGroup button{padding:0 10px;min-width:0;gap:5px;border:0;height:26px;border-radius:7px;background:transparent;box-shadow:none;font-size:12.5px;font-variant-numeric:tabular-nums}
+#speedGroup button:hover{color:var(--active)}
+#speedToggle{min-width:88px!important}
+#speedToggle svg.lucide{width:15px;height:15px}
+#speedToggle.chosen span,.fileSpeed{color:var(--speed-ink);font-weight:600}
+#speedToggle[aria-expanded=true],#speedStrip button[aria-pressed=true]{color:var(--text);background:var(--panel);box-shadow:0 1px 4px #0002;font-weight:600}
+#speedStrip{position:absolute;left:calc(100% + 6px);top:0;white-space:nowrap;transform-origin:left center;animation:unfoldSpeeds .14s ease-out}
+#speedGroup.below #speedStrip{left:0;top:calc(100% + 5px);background:var(--side);border:1px solid var(--line);box-shadow:0 6px 20px #10152a26}
+#speedGroup.below #speedStrip button[aria-pressed=true]{background:var(--panel)}
+@keyframes unfoldSpeeds{from{opacity:0;transform:translateX(-5px) scaleX(.94)}to{opacity:1;transform:none}}
+@media(prefers-reduced-motion:reduce){#speedStrip{animation:none}}
+@container toolbar (max-width:955px){
+ #types button{padding:0 6px;gap:4px}
+ #speedGroup{margin-left:3px}
+ #speedGroup button{padding:0 7px}
+ #speedToggle{min-width:82px!important}
+ .sort svg,.tools>svg,.tools .rule{display:none}
+ #size{width:62px}
+}
+@container toolbar (max-width:800px){
+ #types svg,#speedToggle svg,.tools>button[data-op=settings]{display:none}
+ #speedToggle{min-width:69px!important}
+ #types button{padding:0 5px;gap:4px}
+ #layoutSwitch{width:25px}
+ #size{width:52px}
+}
+@container toolbar (max-width:665px){
+ #types button{padding:0 4px;font-size:12px}
+ #types small{font-size:10px}
+ #speedGroup{margin-left:0}
+ #speedToggle{min-width:65px!important}
+ .tools .sort select{width:78px}
+}
+.fileSpeed{font-size:11px;line-height:18px;white-space:nowrap;padding:0 5px;border-radius:5px;background:color-mix(in srgb,var(--speed-ink) 9%,transparent)}
+.fileSpeed:empty{display:none}
+#popover .rateValue{opacity:.8;font-size:12px}
+#popover [data-op=file-speed] .spacer{width:15px;flex:none}
+#popover button[data-op=file-speed][aria-pressed=true]:not(:hover){background:var(--field);color:var(--speed-ink);font-weight:600}
+#removeEnabled{color:var(--danger)}
+#removeEnabled:disabled{color:var(--muted)}
+#removeEnabled:not(:disabled):hover{background:color-mix(in srgb,var(--danger) 9%,var(--panel))}
+#removedInfo{display:flex;align-items:center;gap:10px;padding:8px 10px;margin-top:8px;color:var(--muted);font-size:12px;border-radius:8px;background:var(--field)}
+#removedInfo button{height:25px;margin-left:auto;border:0;box-shadow:none;color:var(--active)}

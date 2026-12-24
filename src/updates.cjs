@@ -40,7 +40,7 @@ function failure(error, phase) {
   if (/ENOSPC|not enough space/i.test(text)) return ['error', '磁盘空间不足，请清理空间后重新下载。'];
   if (/EACCES|EPERM|access denied/i.test(text)) return ['error', '无法写入更新文件。请检查文件权限或关闭占用文件的程序。'];
   if (/\b(?:403|429)\b|rate limit/i.test(text)) return ['error', 'GitHub 暂时限制访问，请稍后重试或检查仓库访问权限。'];
-  if (/ENOTFOUND|EAI_AGAIN|ECONN|ETIMEDOUT|net::ERR_|network error|timed out/i.test(text)) {
+  if (/ENOTFOUND|EAI_AGAIN|ECONN|ENET|EHOST|ETIMEDOUT|UND_ERR_|terminated|fetch failed|net::ERR_|network error|timed out/i.test(text)) {
     return ['error', '无法连接 GitHub，请检查网络后重试。'];
   }
   if (/\b404\b|ERR_UPDATER_NO_PUBLISHED_VERSIONS|No published versions|ERR_UPDATER_LATEST_VERSION_NOT_FOUND/i.test(text)) {
@@ -178,7 +178,7 @@ function createUpdates({ app, autoUpdater, notify = () => {}, repo = DEFAULT_REP
   function dismiss() {
     if (installing || !['available','ready'].includes(state.status)) return getState();
     details = null;
-    return publish('idle', '已跳过此版本，仍可手动检查更新。', installed);
+    return publish('idle', '本次已跳过，下次启动时会重新检查。', installed);
   }
   return { getState, check, download, install, dismiss, isInstalling:() => installing };
 }

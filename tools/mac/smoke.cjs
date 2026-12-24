@@ -62,6 +62,7 @@ app.once('browser-window-created',(_event,w)=>{
       await require('../window-smoke.cjs')(wc,home);
       fs.copyFileSync(picture,path.join(root,'新增.png'));
       await until("document.querySelectorAll('.tile').length===4");
+      await require('./transfer-smoke.cjs')(home);
       console.log('PASS macOS',process.arch,'Electron',process.versions.electron,
         'native private pasteboard, scan, image, audio, video thumbnail, multi-file drag, preferences, watch');
       clearTimeout(timer);app.exit(0);

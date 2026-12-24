@@ -6,8 +6,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { EventEmitter } = require('node:events');
 const { createHash, randomUUID } = require('node:crypto');
-const { Transform, Readable } = require('node:stream');
-const { pipeline } = require('node:stream/promises');
+const { Readable } = require('node:stream');
+const { setTimeout: delay } = require('node:timers/promises');
 
 const artifact = 'XianzunManager-Mac.dmg';
 const stable = /^v?(\d+)\.(\d+)\.(\d+)$/;
@@ -17,7 +17,12 @@ function isNewer(tag, current) {
   for (let i=1;i<=3;i++) if (+a[i] !== +b[i]) return +a[i] > +b[i];
   return false;
 }
-function macProvider({ app, repo, shell, fetch: request = globalThis.fetch, idleMs = 90_000 }) {
+function retryable(error) {
+  const reason = [error.code, error.cause?.code, error.message].join(' ');
+  return /ETIMEDOUT|ECONN|ENOTFOUND|EAI_AGAIN|ENET|EHOST|EPIPE|UND_ERR_(?:SOCKET|CONNECT_TIMEOUT|HEADERS_TIMEOUT|BODY_TIMEOUT)|ERR_STREAM_PREMATURE_CLOSE|terminated|fetch failed|network error|net::ERR_(?:CONNECTION|TIMED_OUT|INTERNET|NETWORK|NAME_NOT_RESOLVED|HTTP2|QUIC|CONTENT_LENGTH_MISMATCH|INCOMPLETE_CHUNKED_ENCODING)|GitHub (?:408|429|5\d\d)/i.test(reason);
+}
+function macProvider({ app, repo, shell, fetch: request = globalThis.fetch, downloadFetch = request,
+                       idleMs = 90_000, retries = 3, retryDelayMs = 1000 }) {
   const api = new EventEmitter();
   let target = null, ready = null;
   const opts = { headers: { 'User-Agent':'XianzunManager/' + app.getVersion(), Accept:'application/vnd.github+json' } };
@@ -59,41 +64,66 @@ function macProvider({ app, repo, shell, fetch: request = globalThis.fetch, idle
       return [output];
     };
     try { await verify(output,asset); return finish(); } catch { /* missing or incomplete cache */ }
-    // A big DMG may take much longer than 15 minutes on an active connection.
-    // Apply the deadline to the wait for headers or the next nonempty chunk.
-    const controller = new AbortController();
-    const stalled = Object.assign(Error('No progress while downloading the Mac update'),{code:'ETIMEDOUT'});
-    const timer = setTimeout(()=>controller.abort(stalled),idleMs);
-    timer.unref();
     let size = 0, last = -1;
-    const hash = createHash('sha256');
-    const checker = new Transform({transform(chunk,_enc,cb){
-      if (chunk.length) timer.refresh();
-      size += chunk.length;
-      if (size > asset.size) return cb(Error('SHA256 size mismatch'));
-      hash.update(chunk);
-      const percent = Math.floor(size*100/asset.size);
-      if (last !== percent) { last=percent; api.emit('download-progress',{percent}); }
-      cb(null,chunk);
-    }});
-    try {
-      const response = await request(asset.url,{signal:controller.signal});
-      if (!response.ok || !response.body) {
+    // Advance the offset only after each write. A failed response may have
+    // delivered bytes to the network buffer that never reached the file.
+    async function transfer(file) {
+      const controller = new AbortController();
+      const stalled = Object.assign(Error('No progress while downloading the Mac update'),{code:'ETIMEDOUT'});
+      const timer = setTimeout(()=>controller.abort(stalled),idleMs);
+      timer.unref();
+      try {
+        const response = await downloadFetch(asset.url,{
+          signal:controller.signal, credentials:'omit', cache:'no-store',
+          headers:size ? {Range:'bytes='+size+'-'} : {}
+        });
+        if (!response.ok || !response.body) throw Error('GitHub '+response.status);
+        if (response.status === 206) {
+          const range = /^bytes (\d+)-(\d+)\/(\d+)$/.exec(response.headers.get('content-range'));
+          if (!range || +range[1] !== size || +range[2] !== asset.size-1 || +range[3] !== asset.size)
+            throw Error('SHA256 invalid response range');
+        } else if (response.status === 200) {
+          // A proxy may ignore Range. Never append a full response to a prefix.
+          if (size) { await file.truncate(0); size=0; }
+        } else throw Error('GitHub '+response.status);
+        timer.refresh();
+        for await (const chunk of Readable.fromWeb(response.body,{signal:controller.signal})) {
+          if (!chunk.length) continue;
+          timer.refresh();
+          if (size+chunk.length > asset.size) throw Error('SHA256 size mismatch');
+          for (let offset=0; offset<chunk.length;) {
+            const {bytesWritten} = await file.write(chunk,offset,chunk.length-offset,size);
+            if (!bytesWritten) throw Error('Could not write the Mac update');
+            size+=bytesWritten; offset+=bytesWritten;
+          }
+          const percent=Math.floor(size*100/asset.size);
+          if (last !== percent) { last=percent; api.emit('download-progress',{percent}); }
+        }
+        if (size !== asset.size) throw Object.assign(Error('Incomplete response'),{code:'ECONNRESET'});
+      } catch (error) {
+        if (controller.signal.reason === stalled) throw stalled;
         controller.abort();
-        throw Error('GitHub '+response.status);
-      }
-      timer.refresh();
-      await pipeline(Readable.fromWeb(response.body), checker, fs.createWriteStream(part,{flags:'wx',mode:0o600}),
-        {signal:controller.signal});
-      clearTimeout(timer);
-      if (size !== asset.size || hash.digest('hex') !== asset.digest) throw Error('SHA256 checksum mismatch');
+        throw error;
+      } finally { clearTimeout(timer); }
+    }
+    try {
+      const file = await fs.promises.open(part,'wx',0o600);
+      try {
+        for (let attempt=0;;attempt++) {
+          try { await transfer(file); break; }
+          catch (error) {
+            if (!retryable(error)) throw error;
+            if (size === asset.size) break;
+            if (attempt >= retries) throw error;
+            await delay(retryDelayMs*2**attempt);
+          }
+        }
+      } finally { await file.close(); }
+      // Check the assembled file against this release before exposing it.
+      await verify(part,asset);
       await fs.promises.rename(part,output);
       return finish();
-    } catch (error) {
-      if (controller.signal.reason === stalled) throw stalled;
-      throw error;
     } finally {
-      clearTimeout(timer);
       await fs.promises.unlink(part).catch(()=>{});
     }
   };

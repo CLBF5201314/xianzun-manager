@@ -114,7 +114,7 @@ test('关闭到托盘、恢复窗口、启动最小化和退出安装互不冲�
 function updatesFixture(autoUpdate=false,updateReminder=true){
   const api = new EventEmitter(),events=[],calls=[];
   const cfg = {prefs:{autoUpdate,updateReminder}};
-  let now = 1000, version='2.0.0',saves=0;
+  let version='2.0.0';
   api.checkForUpdates=async()=>{
     calls.push('check');
     return {isUpdateAvailable:true,updateInfo:{version,releaseNotes:'- 新版界面\n- 目录扫描'}};
@@ -127,8 +127,8 @@ function updatesFixture(autoUpdate=false,updateReminder=true){
   api.quitAndInstall=(...args)=>{calls.push(['install',...args])};
   const updates = createUpdates({app:{isPackaged:true,getVersion:()=> '1.0.0'},autoUpdater:api,
     silent:()=>cfg.prefs.autoUpdate,notify:s=>events.push(s)});
-  const policy = createUpdatePolicy({updates,cfg,clock:()=>now,save:()=>saves++});
-  return {updates,policy,cfg,calls,events,api,set:v=>{version=v},advance:ms=>{now+=ms},saved:()=>saves};
+  const policy = createUpdatePolicy({updates,cfg});
+  return {updates,policy,cfg,calls,events,api,set:v=>{version=v}};
 }
 
 test('四种更新组合独立生效，静默模式只在用户选择重启后调用安装程序',async()=>{
@@ -151,29 +151,49 @@ test('四种更新组合独立生效，静默模式只在用户选择重启后�
   }
 });
 
-test('公告在多个窗口中只领取一次，延后 24 小时并允许跳过、手动重查与新版本提示',async()=>{
-  const {policy,cfg,updates,set,advance,saved}=updatesFixture();
+test('公告每个版本每次运行只弹一次，关闭和跳过不写入配置，重启可再次显示',async()=>{
+  const {policy,cfg,updates,set}=updatesFixture();
   const s=await policy.check();
   assert.equal(policy.claim('2.0.1',s.status),false);
   assert.equal(policy.claim(s.version,s.status),true);
   policy.release(s.version,s.status);
   assert.equal(policy.claim(s.version,s.status),true);
   assert.ok(policy.dismiss('later',s.version));
-  advance(24*3600000-1);
+  await policy.check();
   assert.equal(policy.claim(s.version,s.status),false);
-  advance(2);
-  assert.equal(policy.claim(s.version,s.status),true);
+  const next = createUpdatePolicy({updates,cfg});
+  assert.equal(next.claim(s.version,s.status),true);
   assert.ok(policy.dismiss('skip',s.version));
   assert.equal(updates.getState().status,'idle');
   assert.equal((await policy.check()).status,'idle');
-  assert.equal(cfg.skippedUpdate,s.version);
+  assert.deepEqual(cfg,{prefs:{autoUpdate:false,updateReminder:true}});
   assert.equal((await policy.check(true)).status,'available');
   assert.equal(cfg.skippedUpdate,undefined);
   assert.ok(policy.dismiss('skip',s.version));
   set('2.0.1');
   assert.equal((await policy.check()).status,'available');
   assert.equal(policy.claim('2.0.1','available'),true);
-  assert.ok(saved()>=4);
+  const fresh=createUpdatePolicy({updates,cfg});
+  set('2.0.0');
+  await fresh.check();
+  assert.equal(fresh.claim(s.version,s.status),true);
+});
+
+test('升级时清除旧的跳过记录，后台下载与下载完成共用一次提示',async()=>{
+  const {cfg,api,updates}=updatesFixture(true,true);
+  cfg.skippedUpdate='2.0.0';cfg.remindLater={version:'2.0.0',until:Date.now()+86400000};
+  const policy=createUpdatePolicy({updates,cfg});
+  assert.ok(!('skippedUpdate' in cfg)&&!('remindLater' in cfg));
+  let finish;
+  api.downloadUpdate=()=>new Promise(resolve=>{finish=resolve});
+  const task=policy.check();
+  await new Promise(setImmediate);
+  assert.equal(updates.getState().status,'downloading');
+  assert.equal(policy.claim('2.0.0','downloading'),true);
+  finish(['test.exe']);
+  assert.equal((await task).status,'ready');
+  assert.equal(policy.claim('2.0.0','ready'),false);
+  assert.equal(createUpdatePolicy({updates,cfg}).claim('2.0.0','ready'),true);
 });
 
 test('关闭后台下载会阻止尚在检查中的版本自动下载',async()=>{

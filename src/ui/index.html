@@ -40,7 +40,16 @@
   <button data-op="copy-selection" id="copySelection" class="primary" title="复制全部所选文件 · Ctrl + C"><i data-lucide="copy"></i>复制所选</button>
   <button data-op="end-batch" title="取消勾选并退出批量选择 · Esc">完成</button>
 </div></div>
-<div class="tools"><div id="types"></div><span class="space"></span>
+<div class="tools"><div id="types"></div>
+<div id="speedGroup">
+  <button type="button" id="speedToggle" aria-expanded="false" aria-controls="speedStrip" title="全局倍速播放 · 仅音频和视频"><i data-lucide="gauge"></i><span id="speedLabel">倍速播放</span></button>
+  <div id="speedStrip" role="group" aria-label="全局播放倍速" hidden>
+    <button type="button" data-speed="1" aria-pressed="true">1 倍</button>
+    <button type="button" data-speed="1.25" aria-pressed="false">1.25 倍</button>
+    <button type="button" data-speed="1.5" aria-pressed="false">1.5 倍</button>
+    <button type="button" data-speed="2" aria-pressed="false">2 倍</button>
+  </div>
+</div><span class="space"></span>
 <button class="icon" id="layoutSwitch" data-op="layout" title="切换目录位置"><i data-lucide="panel-top"></i></button><label class="sort"><i data-lucide="arrow-down-wide-narrow"></i><select id="sort" aria-label="素材排序"></select></label><div class="rule"></div>
 <i data-lucide="grid-2x2"></i><input type="range" min="1" max="9" step="1" id="size" aria-label="卡片大小" title="卡片大小 · Ctrl + 滚轮"><button class="icon" data-op="settings" title="布局和显示设置"><i data-lucide="columns-3"></i></button>
 </div>
@@ -90,5 +99,5 @@
 </dialog>
 <div id="popover" hidden></div><div id="toast" role="status" hidden></div>
 <div id="dropTarget" hidden><i data-lucide="folder-input"></i><b>拖放文件夹以添加素材库</b><span>松开文件可将副本导入选定目录</span></div>
-<script src="icons.js"></script><script src="app.js"></script>
+<script src="icons.js"></script><script src="playback.js"></script><script src="app.js"></script>
 </body></html>

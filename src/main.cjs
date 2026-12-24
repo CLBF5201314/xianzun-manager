@@ -1,11 +1,12 @@
 'use strict';
-const {app, BrowserWindow, nativeImage, clipboard, dialog, shell, ipcMain, globalShortcut, protocol, session, Menu, Tray, screen}=require('electron');
+const {app, BrowserWindow, nativeImage, clipboard, dialog, shell, ipcMain, globalShortcut, protocol, session, Menu, Tray, screen, net}=require('electron');
 const fs=require('node:fs'),path=require('node:path'),{pathToFileURL}=require('node:url');
 const {createLibrary}=require('./library.cjs'),{createMedia}=require('./media.cjs'),{createClipboard}=require('./clipboard.cjs'),{createUpdates}=require('./updates.cjs');
 const mac=process.platform==='darwin';
 const helperPath=name=>path.join(app.isPackaged?process.resourcesPath:path.resolve(__dirname,'../build'),name+(mac?'':'.exe'));
 const {createWindowManager,createLoginItem,setDesktopPreference,normalizePreferences}=require('./window-manager.cjs');
 const {createUpdatePolicy}=require('./update-policy.cjs');
+const {createPlaybackSession}=require('./playback-session.cjs');
 const {createCompactWindows}=require('./compact-window.cjs');
 const {createCatalog}=require('./catalog.cjs');
 const {Worker}=require('node:worker_threads');
@@ -30,12 +31,17 @@ let desktop,policy,loginItem,loginStatus,compact;
 const save=()=>{fs.mkdirSync(home,{recursive:true});fs.writeFileSync(file+'.tmp',JSON.stringify(cfg,null,2));fs.renameSync(file+'.tmp',file)};
 const appState=()=>({...cfg,formats,platform:process.platform,version:app.getVersion(),repo,developer,globalKey,loginStatus,update:updates.getState()});
 const send=(name,payload,except)=>{for(const w of wins)if(w!==except&&!w.isDestroyed())w.webContents.send(name,payload)};
+const playback=createPlaybackSession(p=>fileMap.get(p),change=>send('playback',change));
 function windowFor(e){let w=BrowserWindow.fromWebContents(e.sender);if(!wins.has(w)||e.senderFrame?.url!==validPage)throw Error('未知的窗口');return w}
 function caption(){const dark=cfg.prefs.theme==='dark';return {color:dark?'#1c1d21':'#f8f9fb',symbolColor:dark?'#eff1f5':'#20242c',height:50}}
 function newWindow(startup=false){
  const platformBar=mac?{trafficLightPosition:{x:16,y:18}}:{titleBarOverlay:caption()};
  const w=new BrowserWindow({width:1400,height:900,...desktop.options(startup),minWidth:900,minHeight:570,closable:true,minimizable:true,maximizable:true,frame:true,titleBarStyle:'hidden',...platformBar,backgroundColor:caption().color,show:false,title:'仙尊管理器',icon:previewIcon,autoHideMenuBar:!mac,webPreferences:{preload:path.join(__dirname,'preload.cjs'),nodeIntegration:false,contextIsolation:true,sandbox:true,webSecurity:true,webviewTag:false}});
  wins.add(w);w.webContents.setWindowOpenHandler(()=>({action:'deny'}));w.webContents.on('will-navigate',e=>e.preventDefault());
+ // A check may finish before the first window becomes visible, or while it
+ // is in the tray. Re-offer the current state without polling the network.
+ const offer=()=>{if(!w.isDestroyed()&&!w.webContents.isLoadingMainFrame())w.webContents.send('update',updates.getState())};
+ for(const event of ['show','restore','focus'])w.on(event,offer);
  desktop.attach(w,startup);w.loadFile(indexFile);return w;
 }
 function active(){return compact?.ownerOf(BrowserWindow.getFocusedWindow())||[...wins][0]}
@@ -126,7 +132,8 @@ function rememberBatch(files){
  commit()
 }
 function register(){
- bind('state',()=>appState());
+ bind('state',()=>({...appState(),playback:playback.snapshot()}));
+ bind('playback',(_,rate,file)=>playback.set(rate,file));
  bind('scan',async(w,opts)=>{
   if(opts?.initial&&catalog.loaded&&!catalog.current)return data;
   if(opts?.events&&catalog.current)w.webContents.send('scan-progress',{running:true,id:catalog.current.id});
@@ -146,7 +153,10 @@ function register(){
   if(key==='check')return policy.check(true);
   if(key==='download')return updates.download();
   if(key==='install')return updates.install();
-  if(key==='claim-update')return w.isFocused()&&w.isVisible()&&!w.isMinimized()&&policy.claim(value,status);
+  if(key==='claim-update'){
+   const candidates=[...wins].filter(v=>!v.isDestroyed()&&v.isVisible()&&!v.isMinimized()&&!compact.isFolded(v));
+   return (candidates.find(v=>v.isFocused())||candidates[0])===w&&policy.claim(value,status)
+  }
   if(key==='seen-update')return policy.markSeen(value,status);
   if(key==='release-claim')return policy.release(value,status);
   if(key==='skip'||key==='later')return policy.dismiss(key,value);
@@ -210,12 +220,13 @@ function register(){
   }catch{e.sender.send('notice','无法拖出选中的文件，请刷新素材库后重试')}
  });
  bind('rename',async(_,p,name)=>{const it=requireItem(p);await checkDir(it.dir);const out=await lib.rename(it,name);
+ playback.rename(p,out.path);
  for(const k of ['stars','recent'])cfg[k]=cfg[k].map(x=>x===p?out.path:x);commit();await rescan(it.dir);return out});
  bind('trash',async(w,p)=>{const it=requireItem(p);await checkDir(it.dir);
  const label=mac?'移到废纸篓':'移到回收站';
  const res=await dialog.showMessageBox(w,{type:'warning',title:label,message:'将以下文件'+label+'？',detail:it.path,buttons:['取消',label],defaultId:0,cancelId:0});
  if(res.response!==1)return false;
- try{await shell.trashItem(p);cfg.stars=cfg.stars.filter(x=>x!==p);cfg.recent=cfg.recent.filter(x=>x!==p);commit()}finally{await rescan(it.dir)}return true});
+ try{await shell.trashItem(p);playback.forget(p);cfg.stars=cfg.stars.filter(x=>x!==p);cfg.recent=cfg.recent.filter(x=>x!==p);commit()}finally{await rescan(it.dir)}return true});
 }
 if(!app.requestSingleInstanceLock())app.quit();
 else{
@@ -231,9 +242,9 @@ else{
  const ffmpegPath=app.isPackaged?path.join(process.resourcesPath,'media',mac?'ffmpeg':'ffmpeg.exe'):require('ffmpeg-static');
  media=createMedia({cacheDir:path.join(home,'thumbnails'),nativeImage,ffmpegPath});
  bridge=createClipboard({imageProvider:p=>media.clipboardPng(p),helperPath:helperPath('ClipboardBridge')});
- const autoUpdater=mac?require('./mac-updates.cjs').macProvider({app,repo,shell}):require('electron-updater').autoUpdater;
+ const autoUpdater=mac?require('./mac-updates.cjs').macProvider({app,repo,shell,downloadFetch:(url,opts)=>net.fetch(url,opts)}):require('electron-updater').autoUpdater;
  updates=createUpdates({app,autoUpdater,repo,notify:s=>send('update',s),silent:()=>cfg.prefs.autoUpdate});
- policy=createUpdatePolicy({updates,cfg,save:commit});
+ policy=createUpdatePolicy({updates,cfg});
  loginItem=createLoginItem(app);loginStatus=loginItem.read();
  compact=createCompactWindows({app,screen,BrowserWindow,icon:previewIcon,dark:()=>cfg.prefs.theme==='dark',show});
  desktop=createWindowManager({app,screen,Tray,Menu,nativeImage,icon:previewIcon,cfg,save,windows:wins,isFolded:compact.isFolded,
@@ -244,7 +255,16 @@ else{
  register();globalKey=globalShortcut.register('Alt+K',()=>{let w=active();if(!w)return;if(w.isFocused()&&w.isVisible())w.hide();else show(w)});
  desktop.updateTray();newWindow(true);
  if(mac)app.on('activate',()=>{const w=active();if(w)show(w);else newWindow()});
- const auto=()=>{if(app.isPackaged&&!quitting)policy.check().catch(()=>{})};setTimeout(auto,14000).unref();setInterval(auto,6*60*60*1000).unref()
+ const auto=async(retry=false)=>{
+  if(!app.isPackaged||quitting)return;
+  const result=await policy.check().catch(()=>null);
+  // A login launch may precede network access. Only retry a failed check,
+  // never a user-initiated download, skip or installation.
+  if(retry&&result?.status==='error'&&result.version===app.getVersion()){
+   setTimeout(()=>{if(updates.getState().status==='error')auto()},30000).unref()
+  }
+ };
+ auto(true);setInterval(auto,6*60*60*1000).unref()
  });
  app.on('window-all-closed',()=>app.quit());app.on('will-quit',()=>{quitting=true;catalog.close();watcher?.terminate();media?.dispose();globalShortcut.unregisterAll()})
 }

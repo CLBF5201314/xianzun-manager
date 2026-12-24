@@ -128,8 +128,21 @@ async function verify(){
     assert.equal(positions.start,0);
     assert.equal(positions.first,positions.back);
     assert.equal(positions.second,positions.forward);
+    const speed=await evaluate('('+async function(){
+      document.querySelector('#speedToggle').click();
+      document.querySelector('[data-speed="1.5"]').click();
+      for(let i=0;i<35;i++){
+        const media=document.querySelector('.tile audio');
+        if(media?.playbackRate===1.5){
+          return {rate:(await window.api.state()).playback.rate,media:media.defaultPlaybackRate,
+            closed:document.querySelector('#speedStrip').hidden};
+        }
+        await new Promise(r=>setTimeout(r,80));
+      }
+    }.toString()+')()');
+    assert.deepEqual(speed,{rate:1.5,media:1.5,closed:true});
     console.log(JSON.stringify({verified:true,arch:process.arch,version:pkg.version,
-      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,about,positions}));
+      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,about,positions,speed}));
   }finally{
     socket?.close();
     if(child.exitCode===null)child.kill('SIGTERM');

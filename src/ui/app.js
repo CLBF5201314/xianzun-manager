@@ -29,6 +29,7 @@ let savingRoots=false,copyingBatch=false,scanId=0,cancelledScan=0,importAfterSca
 let metrics=null,virtual=false,frame=0,band='',folderLimit=240;
 let byFolder=new Map(),childMap=new Map(),counts=new Map(),starSet=new Set(),itemsByPath=new Map(),busyFilter=false;
 const selection=new Set(),scroller=$('scroller');
+const playback=window.createPlayback({api,grid,view,entry,error,onClose:scheduleAnnouncement});
 // Owned by this renderer only. Capture the rendered view, since inputs can
 // already contain a different folder, filter or a pending search string.
 const pagePositions=new Map(),searchPositions=new Map(),pageKinds=new Map();
@@ -310,6 +311,7 @@ function tile(r,i,q){
   '<span class="pill">'+esc(r.ext.toUpperCase())+'</span><span class="bytes">'+fmt(r.size)+'</span>'+play+
   btn('fav','star',fav?'取消收藏 · D':'收藏 · D','star '+(fav?'faved':''))+'</div>'+
   '<div class="tileInfo"><span class="truncate fileHandle" draggable="true">'+highlighted(r.name,q)+'</span>'+
+  (r.type==='asset'?'':'<span class="fileSpeed" title="单独倍速 · 在更多菜单中可恢复跟随全局">'+playback.badge(r.path)+'</span>')+
   btn('open','external-link','用系统应用打开原件','icon act')+btn('copy','copy',wording('复制素材 · Ctrl + C'),'icon act')+btn('more','ellipsis','更多操作')+'</div></article>'
 }
 // A native player owns a shadow tree and a media pipeline. Mount only around
@@ -326,12 +328,13 @@ function attachPlayer(cover){
  const resume=saved&&saved.mtime===r.mtime&&saved.size===r.size;
  m.preload=resume||!remoteFile(r)&&nativeAudio.has(r.ext)?'metadata':'none';
  if(resume){
-  m.muted=saved.muted;m.volume=saved.volume;m.playbackRate=saved.rate;
+  m.muted=saved.muted;m.volume=saved.volume;
   if(saved.time>0)m.addEventListener('loadedmetadata',()=>{
    if(m.isConnected&&m.paused&&m.currentTime===0&&saved.time<m.duration)m.currentTime=saved.time
   },{once:true});
   if(saved.compatible)m.dataset.retry='1'
  }
+ playback.bind(m,r.path);
  m.src=source(r,resume&&saved.compatible?'compatible':'original');
  cover.append(m);return m
 }
@@ -340,7 +343,7 @@ function releasePlayer(cover){
  if(!m||!r||!m.paused||m===activeAudio||m===document.activeElement||cover.matches(':focus-within'))return;
  if(m.readyState>0&&(m.dataset.requested||m.currentTime>0||m.volume!==1||m.muted||audioPositions.has(r.path))){
   audioPositions.set(r.path,{mtime:r.mtime,size:r.size,time:m.ended?0:m.currentTime,volume:m.volume,
-   muted:m.muted,rate:m.playbackRate,compatible:!!m.dataset.retry&&!m.error})
+   muted:m.muted,compatible:!!m.dataset.retry&&!m.error})
  }
  m.remove();m.removeAttribute('src');m.load();
  qs('.mediaHint',cover).hidden=true
@@ -631,8 +634,21 @@ function more(r,x,y){
  menuItem=r;
  const row=(k,i,t,cls='')=>'<button data-op="'+k+'" class="'+cls+'">'+ic(i)+wording(t)+'</button>';
  const previewEntry=r.type==='audio'?'':row('preview',r.type==='asset'?'expand':'play',r.type==='asset'?'预览大图':'播放视频');
- pop.innerHTML=row('copy','copy','复制素材')+row('path','link','复制文件路径')+'<hr>'+previewEntry+row('open','external-link','用系统应用打开')+row('locate','folder-open','打开所在目录')+row('fav','star',starSet.has(r.path)?'取消收藏':'收藏素材')+'<hr>'+row('rename','pencil','重命名')+row('trash','trash-2','移到回收站','danger');
+ const speed=r.type==='asset'?'':row('speed-menu','gauge','单独倍速<span class="space"></span><span class="rateValue">'+(playback.badge(r.path)||'跟随全局')+'</span>'+ic('chevron-right'));
+ pop.innerHTML=row('copy','copy','复制素材')+row('path','link','复制文件路径')+'<hr>'+previewEntry+speed+row('open','external-link','用系统应用打开')+row('locate','folder-open','打开所在目录')+row('fav','star',starSet.has(r.path)?'取消收藏':'收藏素材')+'<hr>'+row('rename','pencil','重命名')+row('trash','trash-2','移到回收站','danger');
  icons(pop);pop.hidden=false;pop.style.top=Math.max(5,Math.min(y,innerHeight-pop.offsetHeight-9))+'px';pop.style.left=Math.max(5,Math.min(x,innerWidth-pop.offsetWidth-9))+'px'
+}
+function itemSpeedMenu(r){
+ const selected=playback.override(r.path);
+ const values=playback.options.slice();
+ if(selected!==undefined&&!values.includes(selected))values.push(selected);
+ const option=(v,label)=>'<button data-op="file-speed" data-rate="'+(v??'global')+'" aria-pressed="'+(selected===v)+'">'+
+   (selected===v?ic('check'):'<span class="spacer"></span>')+label+'</button>';
+ menuItem=r;
+ pop.innerHTML='<button data-op="speed-back">'+ic('chevron-left')+'仅此素材</button><hr>'+
+  option(undefined,'跟随全局 · '+playback.global()+' 倍')+
+  values.sort((a,b)=>a-b).map(v=>option(v,v+' 倍')).join('');
+ icons(pop);pop.hidden=false;qs('[aria-pressed=true]',pop).focus({preventScroll:true})
 }
 function closePop(){pop.hidden=true;menuItem=null;scheduleAnnouncement()}
 function stopViewer(){
@@ -653,6 +669,7 @@ function preview(r){
  }else{
   media.draggable=false;media.ondragstart=e=>e.preventDefault();
   media.controls=true;media.autoplay=true;media.onplaying=loaded;
+  playback.bind(media,r.path);
   if(tag==='video')media.onloadedmetadata=()=>{if(media.isConnected&&media.videoWidth===0&&!media.dataset.retry)compatible(media,r,stage)};
   media.setAttribute('controlslist','nodownload');
  }
@@ -717,7 +734,7 @@ function settings(tab='appearance'){
  }else if(tab==='update'){
   body='<div class="versionRow"><img src="icon.png" width="44" height="44" alt=""><div><strong>仙尊管理器</strong><small>当前版本 '+esc(state.version)+' · Windows x64</small></div><span class="space"></span><button data-op="updates" id="prefCheck">'+ic('refresh-cw')+'检查更新</button></div>'+
    prefSelect('autoUpdate','后台自动更新',{false:'关闭（手动更新）',true:'开启（静默更新）'},'发现新版本后在后台下载并校验，由你决定何时重启安装。')+
-   prefSelect('updateReminder','更新提醒',{true:'开启（提示更新）',false:'关闭（不提示）'},'弹出更新公告，并在侧栏显示快捷入口。静默更新时，下载完成后再提醒。')+
+   prefSelect('updateReminder','更新提醒',{true:'开启（提示更新）',false:'关闭（不提示）'},'启动时发现新版就弹出公告。关闭或跳过后，本次运行不再提醒，下次启动会重新检查。')+
    '<p class="prefInfo" id="checkSchedule"></p>'+
    '<button data-win="github" class="releaseLink">'+ic('external-link')+'在 GitHub 查看历史版本</button>';
  }else if(tab==='about'){
@@ -790,44 +807,42 @@ function keys(){
 }
 let announcementTimer,claiming=false,pointerBusy=false,announcementKey='';
 const updatePending=s=>s?.status==='available'||s?.status==='ready';
+const noticeState=s=>updatePending(s)||s?.status==='downloading';
 function canAnnounce(s){
- return prefs?.updateReminder&&updatePending(s)&&!(prefs.autoUpdate&&s.status==='available')&&
-  state.skippedUpdate!==s.version&&!view.open&&!dialog.open&&pop.hidden&&!pointerBusy&&
-  !document.hidden&&document.hasFocus()&&!document.activeElement?.matches('input[type="text"],input[type="search"],textarea,[contenteditable]')&&
-  $('dropTarget').hidden
+ return prefs?.updateReminder&&noticeState(s)&&!view.open&&!dialog.open&&pop.hidden&&!pointerBusy&&
+  !document.hidden&&$('dropTarget').hidden&&!playback.isOpen()
 }
 function scheduleAnnouncement(){
- clearTimeout(announcementTimer);
- if(!canAnnounce(lastUpdate)||announcementKey===lastUpdate.status+'/'+lastUpdate.version)return;
+ // Progress events must not keep pushing the announcement into the future.
+ if(announcementTimer||claiming||!canAnnounce(lastUpdate)||announcementKey===lastUpdate.version)return;
  announcementTimer=setTimeout(async()=>{
+  announcementTimer=0;
   const s=lastUpdate;
-  if(claiming||!canAnnounce(s))return;
-  claiming=true;
+  if(!canAnnounce(s)||announcementKey===s.version)return;
+  claiming=true;let retry=false;
   try{
    const granted=await api.command('claim-update',s.version,s.status);
-   if(!granted)return;
-   announcementKey=s.status+'/'+s.version;
-   if(canAnnounce(lastUpdate)&&lastUpdate.status===s.status&&lastUpdate.version===s.version)updatesDialog(true);
-   else {announcementKey='';await api.command('release-claim',s.version,s.status);scheduleAnnouncement()}
-  }catch(err){error(err)}finally{claiming=false}
- },250)
+   if(!granted){retry=lastUpdate.status!==s.status||lastUpdate.version!==s.version;return}
+   if(canAnnounce(lastUpdate)&&lastUpdate.version===s.version)updatesDialog(true);
+   else {await api.command('release-claim',s.version,s.status);retry=true}
+  }catch(err){error(err)}finally{claiming=false;if(retry)scheduleAnnouncement()}
+ },120)
 }
 function updateUI(){
  const s=lastUpdate||state.update;
- const pending=updatePending(s)&&prefs.updateReminder&&state.skippedUpdate!==s.version&&!(prefs.autoUpdate&&s.status==='available');
+ const pending=noticeState(s)&&prefs.updateReminder;
  $('updates').classList.toggle('alert',pending);
  $('updateQuick').hidden=!pending;
- $('quickUpdateText').textContent=s.status==='ready'?(mac?'打开安装包':'重启更新'):'发现新版本';
+ $('quickUpdateText').textContent=s.status==='ready'?(mac?'打开安装包':'重启更新'):s.status==='downloading'?'正在下载':'发现新版本';
  $('quickUpdateVersion').textContent='v'+s.version;
  $('updates').title=pending?$('quickUpdateText').textContent+' '+s.version:'检查更新';
  syncSettings();
  if(!dialog.open||!dialog.classList.contains('versionDialog')){scheduleAnnouncement();return}
  const ready=s.status==='ready',busy=['checking','downloading'].includes(s.status);
- const fetching=s.status==='downloading',hasUpdate=updatePending(s)||fetching;
- const key=s.status+'/'+s.version;
- if(hasUpdate&&dialog.dataset.seen!==key){
-  dialog.dataset.seen=key;
-  if(!fetching){announcementKey=key;api.command('seen-update',s.version,s.status).catch(error)}
+ const fetching=s.status==='downloading',hasUpdate=noticeState(s);
+ if(hasUpdate&&dialog.dataset.seen!==s.version){
+  announcementKey=dialog.dataset.seen=s.version;
+  api.command('seen-update',s.version,s.status).catch(error)
  }
  qs('.dHead h2',dialog).textContent=hasUpdate?'更新公告':'软件更新';
  $('versionTitle').textContent=ready?'新版本已准备好':fetching?'正在下载更新':hasUpdate?'发现新版本':'仙尊管理器';
@@ -850,8 +865,8 @@ function updateUI(){
  a.textContent=({available:'下载更新',ready:mac?'打开安装包':'重启并安装',checking:'正在检查…',downloading:'正在下载…',error:'重新检查'})[s.status]||'检查更新';
  $('skipUpdate').hidden=!updatePending(s);
  $('laterUpdate').dataset.op=updatePending(s)?'later':'cancel';
- $('laterUpdate').textContent=updatePending(s)?'明天提醒':fetching?'后台下载':'关闭';
- $('laterUpdate').title=updatePending(s)?'24 小时内不再弹出本版本的公告':'';
+ $('laterUpdate').textContent=fetching?'后台下载':'关闭';
+ $('skipUpdate').title=$('laterUpdate').title=hasUpdate?'本次运行不再弹出此版本的公告，下次启动时重新提醒':'';
  $('updateHint').textContent=ready?'请先保存工作，安装后会重新打开仙尊管理器。':
   fetching?'可以关闭此窗口，下载将在后台继续。':hasUpdate?'下载完成后，由你选择重启安装的时间。':'从 GitHub 获取正式发布的 Windows 版本。';
  if(mac)$('updateHint').textContent=hasUpdate?'下载后打开磁盘映像，退出管理器并将新版本拖入「应用程序」。':'从 GitHub 获取适用于两种芯片的 Mac 通用版。'
@@ -872,8 +887,7 @@ async function updateAction(op){
  if(['skip','later'].includes(op)){
   const s=lastUpdate;
   if(!await api.command(op,s.version)){updateUI();return}
-  if(op==='later')setTimeout(()=>{announcementKey='';scheduleAnnouncement()},24*60*60*1000+1000);
-  endModal();toast(op==='skip'?'已跳过此版本，仍可手动检查更新':'24 小时内不再提醒此版本');return
+  endModal();toast(op==='skip'?'本次已跳过，下次启动时仍会提醒':'下次启动时再提醒');return
  }
  const result=await api.command(op);
  if(result){lastUpdate=result;updateUI()}
@@ -885,27 +899,58 @@ document.addEventListener('pointerdown',()=>{pointerBusy=true},true);
 for(const event of ['pointerup','pointercancel','dragend','drop']){
  document.addEventListener(event,()=>{pointerBusy=false;scheduleAnnouncement()},true)
 }
-window.addEventListener('blur',()=>{pointerBusy=false});
+window.addEventListener('blur',()=>{pointerBusy=false;scheduleAnnouncement()});
 document.addEventListener('pointermove',e=>{
  if(pointerBusy&&!e.buttons){pointerBusy=false;scheduleAnnouncement()}
 },true);
 for(const node of [dialog,view])node.addEventListener('close',scheduleAnnouncement);
-let pendingRoots=[],pendingSites=[],pendingFiles=null,pendingMode=null;
+let pendingRoots=[],pendingSites=[],pendingFiles=null,pendingMode=null,removedRoots=[];
+function syncRemoval(){
+ const button=$('removeEnabled');if(!button)return;
+ const count=pendingRoots.filter(r=>r.enabled).length;
+ button.disabled=savingRoots||!count;
+ button.title=count?'移除已勾选的 '+count+' 个目录记录，不删除原文件':'没有勾选启用的目录';
+ $('removedInfo').hidden=!removedRoots.length;
+ $('removedText').textContent='已移除 '+removedRoots.length+' 个勾选的目录，保存后生效。原文件不受影响。';
+ qs('[data-op=undo-remove]',dialog).disabled=savingRoots
+}
+function removeEnabled(){
+ const removed=pendingRoots.flatMap((root,index)=>root.enabled?[{root,index}]:[]);
+ if(!removed.length||savingRoots)return;
+ removedRoots=removed;
+ pendingRoots=pendingRoots.filter(r=>!r.enabled);
+ rootTable()
+}
+function undoRemoval(){
+ if(savingRoots)return;
+ const paths=new Set(pendingRoots.map(r=>r.path.toLowerCase()));
+ for(const {root,index} of removedRoots){
+  if(!paths.has(root.path.toLowerCase()))pendingRoots.splice(index,0,root)
+ }
+ removedRoots=[];rootTable()
+}
 function rootTable(){
  const list=$('rootsList');if(!list)return;
+ syncRemoval();
  list.innerHTML=pendingRoots.map((r,i)=>'<div class="row rootRow" data-root="'+i+'"><input type="checkbox" title="启用" '+(r.enabled?'checked':'')+'><input type="text" maxlength="100" value="'+esc(r.name)+'" aria-label="素材库名称"><small title="'+esc(r.path)+'" class="truncate">'+esc(r.path)+'</small>'+btn('up','arrow-up','上移')+btn('down','arrow-down','下移')+btn('remove','minus-circle','移除素材库，不删除文件','icon danger')+'</div>').join('')||'<div class="note">点击「选择文件夹」添加本地素材库。支持一次选择多个文件夹。</div>';
  $('sitesList').innerHTML=pendingSites.map((l,i)=>'<div class="row" data-remove-site="'+i+'"><span>'+esc(l.name)+'</span><small class="truncate">'+esc(l.url)+'</small>'+btn('remove-site','minus-circle','移除网址','icon danger')+'</div>').join('');icons(dialog)
 }
 function manage(added=[]){
- pendingRoots=state.roots.map(r=>({...r}));pendingSites=state.links.map(l=>({...l}));
- modal('管理素材库','<p class="small">勾选启用的目录。可以改名、调整顺序或移除记录，原文件不会被移动。</p><div class="row"><button class="primary" data-op="pick">'+ic('folder-plus')+'选择文件夹</button><span class="space"></span><button data-op="enable">全部启用</button><button data-op="disable">全部停用</button></div><div class="rootHeader"><span>启用</span><span>素材库名称</span><span>文件夹路径</span><span>排序与移除</span></div><div id="rootsList"></div><h3>网站快捷入口</h3><div id="sitesList"></div><div class="row"><input type="text" id="siteName" placeholder="网站名称" style="max-width:145px"><input type="text" id="siteUrl" placeholder="https://"><button data-op="site-add">添加网址</button></div><p class="small">网站将在系统浏览器中打开。添加网址不会读取或下载网站内容。</p>','<button data-op="cancel">取消</button><button data-op="save-roots" class="primary">保存</button>',true);addPending(added)
+ removedRoots=[];pendingRoots=state.roots.map(r=>({...r}));pendingSites=state.links.map(l=>({...l}));
+ modal('管理素材库','<p class="small">勾选即启用。「全部删除」只移除勾选的目录记录，保存后生效，不删除原文件。</p>'+
+  '<div class="row"><button class="primary" data-op="pick">'+ic('folder-plus')+'选择文件夹</button><span class="space"></span>'+
+  '<button id="removeEnabled" class="danger" data-op="remove-enabled">全部删除</button><button data-op="enable">全部启用</button><button data-op="disable">全部停用</button></div>'+
+  '<div id="removedInfo" role="status" hidden><span id="removedText"></span><button data-op="undo-remove">撤销</button></div>'+
+  '<div class="rootHeader"><span>启用</span><span>素材库名称</span><span>文件夹路径</span><span>排序与移除</span></div><div id="rootsList"></div>'+
+  '<h3>网站快捷入口</h3><div id="sitesList"></div><div class="row"><input type="text" id="siteName" placeholder="网站名称" style="max-width:145px"><input type="text" id="siteUrl" placeholder="https://"><button data-op="site-add">添加网址</button></div><p class="small">网站将在系统浏览器中打开。添加网址不会读取或下载网站内容。</p>',
+  '<button data-op="cancel">取消</button><button data-op="save-roots" class="primary">保存</button>',true);addPending(added)
 }
 function addPending(added){for(const r of added)if(!pendingRoots.some(t=>t.path.toLowerCase()===r.path.toLowerCase()))pendingRoots.push(r);rootTable()}
 async function saveRoots(){
  if(savingRoots)return;
  if($('siteUrl')?.value.trim()&&!addLink())return;
  const button=qs('[data-op=save-roots]',dialog),old=state.links,sites=pendingSites.slice();
- savingRoots=true;button.disabled=true;button.textContent='保存中…';
+ savingRoots=true;button.disabled=true;button.textContent='保存中…';syncRemoval();
  try{
   const stored=await api.setRoots(pendingRoots,{background:true});
   for(const l of old)if(!sites.some(x=>x.url===l.url))await api.link('remove',l.url);
@@ -913,7 +958,7 @@ async function saveRoots(){
   if(button.isConnected)endModal();
   if(stored?.items)indexData(stored);
   toast(stored?.background&&scanBusy?'目录已保存，正在后台扫描':'已保存素材库')
- }finally{savingRoots=false;button.disabled=false;button.textContent='保存'}
+ }finally{savingRoots=false;button.disabled=false;button.textContent='保存';syncRemoval()}
 }
 function addLink(){try{const url=new URL($('siteUrl').value.trim());if(!['https:','http:'].includes(url.protocol)||url.username||url.password)throw Error();
  if(!pendingSites.some(l=>l.url===url.href))pendingSites.push({name:$('siteName').value.trim()||url.hostname,url:url.href});
@@ -981,6 +1026,8 @@ async function perform(op,r,el){
   return
  }
  if(op==='pick'){addPending(await api.pickRoots());return}
+ if(op==='remove-enabled')return removeEnabled();
+ if(op==='undo-remove')return undoRemoval();
  if(op==='enable'||op==='disable'){pendingRoots.forEach(r=>r.enabled=op==='enable');rootTable();return}
  if(op==='site-add')return addLink();
  if(op==='remove-site'){pendingSites.splice(+el.closest('[data-remove-site]').dataset.removeSite,1);return rootTable()}
@@ -990,6 +1037,9 @@ async function perform(op,r,el){
  if(op==='do-paste'||op==='do-import')return doImport(op.slice(3));
  if(op==='prev'||op==='next')return next(op==='prev'?-1:1);if(op==='close-view'){view.close();return}
  if(!r)return;
+ if(op==='speed-menu')return itemSpeedMenu(r);
+ if(op==='speed-back')return more(r,parseFloat(pop.style.left),parseFloat(pop.style.top));
+ if(op==='file-speed')return playback.set(el.dataset.rate==='global'?null:+el.dataset.rate,r.path);
  if(op==='more'){const a=el.getBoundingClientRect();more(r,a.left,a.bottom);return}
  if(op==='fav'){await api.record('fav',r.path);toast(starSet.has(r.path)?'已收藏 '+r.name:'已取消收藏');return}
  if(op==='preview')return preview(r);
@@ -1026,7 +1076,7 @@ document.addEventListener('click',async e=>{
  }
 });
 document.addEventListener('input',e=>{
- const parent=e.target.closest('[data-root]');if(parent){const r=pendingRoots[Number(parent.dataset.root)];if(e.target.type==='text')r.name=e.target.value;else r.enabled=e.target.checked}
+ const parent=e.target.closest('[data-root]');if(parent){const r=pendingRoots[Number(parent.dataset.root)];if(e.target.type==='text')r.name=e.target.value;else{r.enabled=e.target.checked;syncRemoval()}}
  if(e.target.id==='size'){$('size').title=e.target.value;setPref('size',Number(e.target.value))}
  if(e.target.id==='folderQuery'){folderLimit=240;tree()}
  if(e.target.id==='query'){clearTimeout(busyFilter);busyFilter=setTimeout(()=>filter(),90)}
@@ -1071,14 +1121,13 @@ $('grip').addEventListener('pointerdown',e=>{
 let dragCount=0;
 window.addEventListener('dragenter',e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();if(!dialog.open&&!view.open){dragCount++;$('dropTarget').hidden=false}}});
 window.addEventListener('dragover',e=>{e.preventDefault();e.dataTransfer.dropEffect='copy'});
-window.addEventListener('dragleave',()=>{dragCount=Math.max(0,dragCount-1);if(!dragCount)$('dropTarget').hidden=true});
-window.addEventListener('drop',async e=>{e.preventDefault();dragCount=0;$('dropTarget').hidden=true;if(dialog.open||view.open||!e.dataTransfer.files.length)return;
+window.addEventListener('dragleave',()=>{dragCount=Math.max(0,dragCount-1);if(!dragCount){$('dropTarget').hidden=true;scheduleAnnouncement()}});
+window.addEventListener('drop',async e=>{e.preventDefault();dragCount=0;$('dropTarget').hidden=true;scheduleAnnouncement();if(dialog.open||view.open||!e.dataTransfer.files.length)return;
  const {added,pending}=await api.drop(e.dataTransfer.files);if(added.length){manage(added);if(pending.length)toast('先添加文件夹，然后单独拖入文件。')}else if(pending.length)chooseImport('import',pending)
 });
 function refreshState(s){
  const old=prefs,stars=state.stars.join('\n')!==s.stars.join('\n'),recent=state.recent.join('\n')!==s.recent.join('\n');
  const links=JSON.stringify(state.links)!==JSON.stringify(s.links);
- const skipped=state.skippedUpdate!==s.skippedUpdate;
  state=s;prefs={...defaults,...s.prefs};starSet=new Set(s.stars);
  // A played/used record changes a counter, not the viewport or navigation.
  if(JSON.stringify(old)!==JSON.stringify(prefs))apply();
@@ -1088,18 +1137,23 @@ function refreshState(s){
   if(count)count.textContent=listFor(id).length
  }
  if(stars)syncStars();
- if(skipped||old.updateReminder!==prefs.updateReminder||old.autoUpdate!==prefs.autoUpdate){announcementKey='';updateUI()}else syncSettings();
+ if(old.updateReminder!==prefs.updateReminder||old.autoUpdate!==prefs.autoUpdate)updateUI();else syncSettings();
  if(old.nav!==prefs.nav||old.sort!==prefs.sort||old.scope!==prefs.scope||old.gif!==prefs.gif)filter();
  else if(now==='fav'&&stars||now==='recent'&&recent&&!activeAudio&&!view.open)filter(true)
 }
 async function init(){
- icons();state=await api.state();prefs={...defaults,...state.prefs};lastUpdate=state.update;starSet=new Set(state.stars);
+ icons();
+ // Subscribe before requesting state. A fast startup check can complete
+ // while the initial IPC snapshot is still travelling to this renderer.
+ api.onUpdate(s=>{lastUpdate=s;if(prefs)updateUI()});
+ state=await api.state();prefs={...defaults,...state.prefs};lastUpdate??=state.update;starSet=new Set(state.stars);
+ playback.start(state.playback);
  mac=state.platform==='darwin';if(mac){
   platformLabel='Mac 通用版';document.documentElement.classList.add('mac');
   for(const el of qa('[title]'))el.title=wording(el.title)
  }
  const options={};for(const [key,name] of Object.entries(sortNames)){options[key+'-asc']=name+'升序';options[key+'-desc']=name+'降序'}$('sort').innerHTML=opt(options,prefs.sort);
- apply();updateUI();api.onState(refreshState);api.onIndex(indexData);api.onScan?.(scanProgress);api.onNotice(toast);api.onUpdate(s=>{lastUpdate=s;updateUI()});
+ apply();updateUI();api.onState(refreshState);api.onIndex(indexData);api.onScan?.(scanProgress);api.onNotice(toast);
  new ResizeObserver(()=>{layout();scheduleGrid()}).observe($('scroller'));window.addEventListener('resize',()=>{apply();closePop()});
  await refreshLibrary(false,true)
 }

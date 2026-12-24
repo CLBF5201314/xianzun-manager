@@ -28,7 +28,7 @@ function fixture(t,options={}){
     return options.download ? options.download(bytes,opts) : new Response(bytes);
   };
   const shell={openPath:async file=>{opened.push(file);return ''},showItemInFolder:assert.fail};
-  const provider=macProvider({app,repo,shell,fetch,idleMs:options.idleMs});
+  const provider=macProvider({app,repo,shell,fetch,idleMs:options.idleMs,retries:options.retries,retryDelayMs:1});
   const updates=createUpdates({app,repo,autoUpdater:provider,notify:s=>events.push(s)});
   return {home,opened,requests,events,release,updates,bytes};
 }
@@ -108,7 +108,7 @@ test('Mac 下载只限制无进度时间，持续收到数据时可超过多个�
 
 test('Mac 下载停滞会中断清理，重新检查可以完整下载',async t=>{
   let attempts=0,cancelled=false;
-  const {updates,home,opened}=fixture(t,{idleMs:130,download:bytes=>{
+  const {updates,home,opened}=fixture(t,{idleMs:130,retries:0,download:bytes=>{
     if(++attempts>1)return new Response(bytes);
     return new Response(new ReadableStream({
       start(c){c.enqueue(bytes.subarray(0,2))},
@@ -131,10 +131,62 @@ test('Mac 下载停滞会中断清理，重新检查可以完整下载',async t=
 test('Mac 连接一直不返回响应头时也能超时退出',async t=>{
   const alive=setTimeout(()=>{},3000);
   t.after(()=>clearTimeout(alive));
-  const {updates,home}=fixture(t,{idleMs:90,download:(_,opts)=>new Promise((_,reject)=>{
+  const {updates,home}=fixture(t,{idleMs:90,retries:0,download:(_,opts)=>new Promise((_,reject)=>{
     opts.signal.addEventListener('abort',()=>reject(opts.signal.reason),{once:true});
   })});
   await updates.check();
   assert.match((await updates.download()).message,/网络/);
   assert.deepEqual(fs.readdirSync(path.join(home,'updates')),[]);
+});
+
+for (const mode of ['断线续传','服务器忽略续传','错误偏移','错误总长度','续传内容损坏']) {
+  test('Mac 下载中断后处理'+mode,async t=>{
+    const ranges=[];
+    const {updates,home,opened,bytes}=fixture(t,{download:(data,opts)=>{
+      ranges.push(opts.headers.Range);
+      if(ranges.length===1)return new Response(data.subarray(0,7));
+      if(mode==='服务器忽略续传')return new Response(data);
+      const start=mode==='错误偏移'?0:7,total=data.length+(mode==='错误总长度'?1:0);
+      const body=Buffer.from(data.subarray(7));
+      if(mode==='续传内容损坏')body[0]^=1;
+      return new Response(body,{status:206,headers:{'Content-Range':'bytes '+start+'-'+(data.length-1)+'/'+total}});
+    }});
+    await updates.check();
+    const result=await updates.download();
+    assert.deepEqual(ranges,[undefined,'bytes=7-']);
+    assert.deepEqual(opened,[]);
+    if(['断线续传','服务器忽略续传'].includes(mode)){
+      assert.equal(result.status,'ready');
+      await updates.install();
+      assert.deepEqual(fs.readFileSync(opened[0]),bytes);
+    }else{
+      assert.match(result.message,/校验失败/);
+      assert.deepEqual(fs.readdirSync(path.join(home,'updates')),[]);
+    }
+  });
+}
+test('Mac 暂时断网和服务端繁忙时有限重试，连接恢复后从停滞的偏移继续',async t=>{
+  const seen=[];
+  const alive=setTimeout(()=>{},3000);
+  t.after(()=>clearTimeout(alive));
+  const {updates}=fixture(t,{idleMs:120,download:(data,opts)=>{
+    seen.push(opts.headers.Range);
+    if(seen.length===1)throw Error('net::ERR_CONNECTION_RESET');
+    if(seen.length===2)return new Response(null,{status:503});
+    if(seen.length===3)return new Response(new ReadableStream({start(c){c.enqueue(data.subarray(0,5))}}));
+    return new Response(data.subarray(5),{status:206,headers:{'content-range':'bytes 5-'+(data.length-1)+'/'+data.length}});
+  }});
+  await updates.check();
+  assert.equal((await updates.download()).status,'ready');
+  assert.deepEqual(seen,[undefined,undefined,undefined,'bytes=5-']);
+});
+test('Mac 持续断线最多重试三次，权限错误不重试，均清除临时文件',async t=>{
+  for(const status of [502,403]){
+    let attempts=0;
+    const {updates,home}=fixture(t,{download:()=>{attempts++;return new Response(null,{status})}});
+    await updates.check();
+    assert.equal((await updates.download()).status,'error');
+    assert.equal(attempts,status===502?4:1);
+    assert.deepEqual(fs.readdirSync(path.join(home,'updates')),[]);
+  }
 });

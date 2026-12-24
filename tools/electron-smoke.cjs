@@ -162,14 +162,23 @@ async function checks(wc){
       console.log('PASS native seek + volume + out-of-bounds',selector,JSON.stringify({time,gain,drags:drags.length}));
     }
     await sliders('.tile audio');
+    assert.deepEqual(await js("window.api.state().then(s=>s.playback)"),{rate:1,chosen:false,overrides:[]});
+    await js("document.querySelector('#speedToggle').click();document.querySelector('[data-speed=\"2\"]').click()");
+    await until(audioAt(0)+".playbackRate===2&&"+audioAt(1)+".defaultPlaybackRate===2");
+    await js(audioAt(0)+".playbackRate=1.25");
+    await until(audioAt(0)+".defaultPlaybackRate===1.25");
+    assert.deepEqual(await js("window.api.state().then(s=>s.playback)"),{rate:2,chosen:true,overrides:[[track(1),1.25]]});
     await js("document.querySelector('[data-kind=video]').click();document.querySelector('.play-video').click()");
     await until("document.querySelector('#stage video')?.readyState>=2");
+    assert.equal(await js("document.querySelector('#stage video').playbackRate"),2);
     await wait(200);
     await sliders('#stage video');
     await js("document.querySelector('#viewer').close()");
     await wait(120);
     await js("document.querySelector('[data-kind=audio]').click()");
     await until(count(549));
+    await until(audioAt(0)+"?.playbackRate===1.25&&"+audioAt(1)+"?.playbackRate===2");
+    console.log('PASS global 2x, independent 1.25x, re-mounted audio and video preview');
     await js("document.querySelector('#scroller').scrollTop=17500");
     await wait(180);
     const top=()=>js("document.querySelector('#scroller').scrollTop");
@@ -264,6 +273,35 @@ async function checks(wc){
     await wait(150);
     assert.equal(await top(),folderTop);
     console.log('PASS Electron independent all / folder positions, back and forward',allTop,folderTop);
+    await js("document.querySelector('[data-kind=audio]').click();document.querySelector('#scroller').scrollTop=0");
+    await until(audioAt(0)+"?.playbackRate===1.25&&"+audioAt(1)+"?.playbackRate===2");
+    const created=new Promise(resolve=>app.once('browser-window-created',(_event,win)=>{
+      win.show=()=>{};
+      win.webContents.setBackgroundThrottling(false);
+      win.webContents.setAudioMuted(true);
+      win.webContents.once('did-finish-load',()=>resolve(win));
+    }));
+    await js("window.api.command('new')");
+    const other=await created, secondJs=expression=>other.webContents.executeJavaScript(expression,true);
+    assert.deepEqual(await secondJs("window.api.state().then(s=>s.playback)"),{rate:2,chosen:true,overrides:[[track(1),1.25]]});
+    await secondJs("window.api.playback(1.5)");
+    await until(audioAt(0)+".playbackRate===1.25&&"+audioAt(1)+".playbackRate===1.5");
+    await secondJs("window.api.playback(null,"+JSON.stringify(track(1))+")");
+    await until(audioAt(0)+".playbackRate===1.5");
+    other.destroy();
+    console.log('PASS cross-window playback snapshot, live changes and reset to global');
+    const files=fs.readdirSync(root);
+    await js("document.querySelector('.sideTop [data-op=manage]').click();document.querySelector('#removeEnabled').click()");
+    assert.equal(await js("window.api.state().then(s=>s.roots.length)"),1);
+    await js("document.querySelector('[data-op=save-roots]').click()");
+    await until(count(0)+"&&!document.querySelector('#dialog').open");
+    const stored=JSON.parse(fs.readFileSync(path.join(cache,'library.json'),'utf8'));
+    assert.deepEqual(stored.roots,[]);
+    assert.ok(!('playback' in stored)&&!('playback' in stored.prefs));
+    assert.deepEqual(fs.readdirSync(root),files);
+    assert.deepEqual(fs.readFileSync(track(1)),wav);
+    console.log('PASS clear library records, empty index, all fixture files intact, no playback persistence');
+    await require('./mac/transfer-smoke.cjs')(home);
   }finally{if(debug.isAttached())debug.detach()}
 }
 require('../src/main.cjs');

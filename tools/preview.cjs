@@ -123,6 +123,7 @@ async function buildFixtures() {
 function setupMock({ initial, data, roots }) {
   const copy = obj => structuredClone(obj);
   const state = initial, subs = {}, calls = [];
+  state.playback={rate:1,chosen:false,overrides:[]};
   const emit = (ev,obj) => { for (const cb of subs[ev]||[]) cb(copy(obj)); };
   const commit = () => emit('onState',state);
   const scan = () => {
@@ -134,6 +135,16 @@ function setupMock({ initial, data, roots }) {
   const emptyImport = async () => ({imported:[],errors:[]});
   const desktop = {
     state:async () => copy(state), scan:async () => scan(),
+    playback:async (rate,file)=>{
+      calls.push({kind:'playback',rate,file});
+      if(file===undefined)Object.assign(state.playback,{rate,chosen:true});
+      else{
+        const map=new Map(state.playback.overrides);
+        if(rate===null)map.delete(file);else map.set(file,rate);
+        state.playback.overrides=[...map];
+      }
+      emit('onPlayback',{rate,file});
+    },
     pref:async (k,v) => {
       if(k==='startAtLogin'){state.loginStatus={supported:true,enabled:v};commit();return copy(state.loginStatus)}
       state.prefs[k]=v;
@@ -153,7 +164,7 @@ function setupMock({ initial, data, roots }) {
       calls.push({kind:'command',action});
       if(action==='copy-wechat')return true;
       if(action==='claim-update')return !!state.prefs.updateReminder;
-      if(action==='skip'){state.skippedUpdate=value;commit();emit('onUpdate',{status:'idle',version:state.version});return true}
+      if(action==='skip'){state.update={status:'idle',version:state.version};emit('onUpdate',state.update);return true}
       if(action==='later')return true;
       if(action==='login-status')return copy(state.loginStatus);
       if (action==='pin') return (state.pinned=!state.pinned);
@@ -179,7 +190,11 @@ function setupMock({ initial, data, roots }) {
       }
       if(action==='path') return p;
     },
-    link:noop, folder:noop,
+    link:async (action,link)=>{
+      if(action==='add')state.links.push(copy(link));
+      if(action==='remove')state.links=state.links.filter(l=>l.url!==link);
+      commit();
+    }, folder:noop,
     drag:p=>calls.push({kind:'drag',p}),
     drop:async()=>({added:[],pending:[]}),
     pickRoots:async()=>{
@@ -193,7 +208,7 @@ function setupMock({ initial, data, roots }) {
     },
     import:emptyImport,paste:emptyImport,rename:noop,trash:async()=>false,
   };
-  for(const event of ['onState','onIndex','onScan','onUpdate','onNotice']) {
+  for(const event of ['onState','onIndex','onScan','onUpdate','onNotice','onPlayback']) {
     subs[event]=new Set();
     desktop[event]=callback=>{
       subs[event].add(callback);
@@ -334,9 +349,11 @@ async function preview(browser,fixtures,[name,width,height,nav,theme]) {
       assert.equal(info.cards,0,'首次启动不应显示示例卡片');
       assert.equal(seen.size,0,'首次启动不应请求任何素材');
       await addLibraries(page,data);
+      await bulkRemoval(page);
     } else {
       assert.ok(seen.size>0&&info.decoded>0,name+' 未加载素材图');
       if(name==='light') await interaction(page,data);
+      if(name!=='top')await speedInteraction(page,name);
       if(['light','compact','dark'].includes(name)) await batchInteraction(page,data,name);
       if(mac){
         assert.ok(await page.locator('html.mac').count());
@@ -580,8 +597,9 @@ async function preferencesInteraction(page,name){
     const menu=page.locator('#popover:visible');
     await menu.waitFor();
     assert.equal(await menu.locator('[data-op=preview]').count(),label?1:0);
+    assert.equal(await menu.locator('[data-op=speed-menu]').count(),type==='asset'?0:1);
     if(label)assert.equal(await menu.locator('[data-op=preview]').innerText(),label);
-    else assert.deepEqual(await menu.locator('button').allTextContents(),['复制素材','复制文件路径','用系统应用打开','打开所在目录','收藏素材','重命名',name.startsWith('mac')?'移到废纸篓':'移到回收站']);
+    else assert.deepEqual(await menu.locator('button:not([data-op=speed-menu])').allTextContents(),['复制素材','复制文件路径','用系统应用打开','打开所在目录','收藏素材','重命名',name.startsWith('mac')?'移到废纸篓':'移到回收站']);
     await page.keyboard.press('Escape');
     await tile.locator('.cover').click({button:'right',position:{x:40,y:48}});
     assert.equal(await menu.locator('[data-op=preview]').count(),label?1:0);
@@ -636,7 +654,10 @@ async function preferencesInteraction(page,name){
   await page.locator('#titlebar [data-op=settings]').click();
   await dialog.locator('[data-page=update]').click();
   await dialog.locator('#pref-updateReminder').selectOption('true');
-  await emit({...info,status:'downloading',percent:50});await close();await noDialog();
+  await emit({...info,version:'1.2.9',status:'downloading',percent:50});await close();
+  await page.locator('#dialog.versionDialog[open]').waitFor();
+  assert.equal(await dialog.locator('progress').evaluate(p=>p.value),50);
+  await close();await emit({...info,version:'1.2.9',status:'ready'});await noDialog();
   await page.locator('#titlebar [data-op=settings]').click();
   await dialog.locator('[data-page=update]').click();
   await dialog.locator('#pref-autoUpdate').selectOption('false');
@@ -648,6 +669,7 @@ async function preferencesInteraction(page,name){
   assert.equal(await dialog.locator('#updateList li').count(),3);
   assert.ok(await page.locator('#updateQuick').isVisible());
   await page.mouse.move(5,100);await screenshot(page,'notice-'+name);
+  assert.equal(await dialog.locator('#laterUpdate').innerText(),'关闭');
   await dialog.locator('#laterUpdate').click();await emit(info);await noDialog();
   await page.locator('#updateQuick').click();
   await emit({...info,status:'downloading',percent:65,message:'正在下载 1.3.0 · 65%'});
@@ -754,6 +776,121 @@ async function addLibraries(page,data) {
   const calls=await page.evaluate(()=>window.__previewCalls);
   assert.ok(calls.find(c=>c.kind==='setRoots'&&c.next.length===2),'空库添加未保存');
   assert.ok((await page.locator(cards).count())<=data.items.length);
+}
+
+async function bulkRemoval(page){
+  const modal=page.locator('#dialog[open]');
+  const open=async()=>page.locator('.sideTop [data-op=manage]').click();
+  const remove=modal.locator('#removeEnabled'),rows=modal.locator('[data-root]');
+  const save=async()=>modal.locator('[data-op=save-roots]').click();
+  const state=()=>page.evaluate(()=>window.api.state());
+  const before=await state();
+  await open();
+  await modal.locator('#siteName').fill('示例网站');
+  await modal.locator('#siteUrl').fill('https://example.org/');
+  await modal.locator('[data-op=site-add]').click();
+  await save();
+  await open();
+  assert.equal(await remove.evaluate(b=>b.nextElementSibling.dataset.op),'enable');
+  await modal.locator('[data-op=disable]').click();
+  assert.ok(await remove.isDisabled());
+  await modal.locator('[data-op=enable]').click();
+  await remove.click();
+  assert.equal(await rows.count(),0);
+  assert.ok(await remove.isDisabled());
+  assert.equal(await modal.locator('[data-remove-site]').count(),1);
+  assert.deepEqual((await state()).roots,before.roots);
+  await modal.locator('[data-op=undo-remove]').click();
+  assert.equal(await rows.count(),2);
+  await rows.first().locator('input[type=checkbox]').uncheck();
+  await remove.click();
+  assert.equal(await rows.count(),1);
+  await screenshot(page,'library-removal');
+  await modal.locator('.dFoot [data-op=cancel]').click();
+  assert.deepEqual((await state()).roots,before.roots);
+  await open();
+  await rows.first().locator('input[type=checkbox]').uncheck();
+  await remove.click();
+  await save();
+  assert.deepEqual((await state()).roots,[{...before.roots[0],enabled:false}]);
+  assert.equal((await state()).links.length,1);
+  await open();
+  assert.ok(await remove.isDisabled());
+  await modal.locator('[data-op=enable]').click();
+  await remove.click();await save();
+  assert.equal((await state()).roots.length,0);
+  assert.equal((await state()).links.length,1);
+  assert.equal(await page.locator('#grid .tile').count(),0);
+  console.log('PASS bulk remove enabled roots only, undo, cancel, keep sites, save empty library');
+}
+
+async function speedInteraction(page,name){
+  const toggle=page.locator('#speedToggle'),strip=page.locator('#speedStrip');
+  const pick=async rate=>{
+    await toggle.click();
+    await strip.locator('[data-speed="'+rate+'"]').click();
+    assert.ok(await strip.isHidden());
+    assert.equal(await page.locator('#speedLabel').innerText(),rate+' 倍速');
+  };
+  const type=kind=>page.locator('#types [data-kind='+kind+']').click();
+  const audio=page.locator('.tile[data-type=audio]'),video=page.locator('.tile[data-type=video]');
+  const rateOf=el=>el.evaluate(m=>[m.playbackRate,m.defaultPlaybackRate]);
+  const override=async (tile,rate)=>{
+    await tile.locator('[data-op=more]').click();
+    await page.locator('#popover [data-op=speed-menu]').click();
+    if(rate===1.25&&name==='light')await screenshot(page,'speed-one');
+    await page.locator('#popover [data-rate="'+rate+'"]').click();
+    assert.ok(await page.locator('#popover').isHidden());
+  };
+  assert.equal(await toggle.innerText(),'倍速播放');
+  assert.equal(await toggle.evaluate(el=>el.classList.contains('chosen')),false);
+  await toggle.click();
+  assert.deepEqual(await strip.locator('button').allTextContents(),['1 倍','1.25 倍','1.5 倍','2 倍']);
+  assert.equal(await strip.locator('[aria-pressed=true]').getAttribute('data-speed'),'1');
+  await page.mouse.move(2,2);
+  await page.waitForTimeout(165);
+  const box=await strip.boundingBox(),button=await toggle.boundingBox(),layout=await page.locator('#layoutSwitch').boundingBox();
+  assert.ok(box.x+box.width<=page.viewportSize().width&&button.x+button.width<layout.x,name+' 倍速按钮被挤出工具栏');
+  if(name==='light')assert.ok(box.x>button.x+button.width&&box.x+box.width<layout.x);
+  await screenshot(page,'speed-'+name);
+  await page.keyboard.press('Escape');assert.ok(await strip.isHidden());
+  for(const rate of [1,1.25,1.5,2])await pick(rate);
+  await page.mouse.move(2,2);
+  assert.ok(await toggle.evaluate(el=>el.classList.contains('chosen')&&getComputedStyle(el.querySelector('span')).color!==getComputedStyle(el).color));
+  await screenshot(page,'speed-selected-'+name);
+  for(const kind of ['asset','video','audio','all']){
+    await type(kind);assert.ok(await toggle.isVisible());
+    assert.equal(await page.locator('#speedLabel').innerText(),'2 倍速');
+  }
+  await type('audio');
+  const first=audio.first().locator('audio'),second=audio.nth(1).locator('audio');
+  assert.deepEqual(await rateOf(first),[2,2]);
+  assert.deepEqual(await rateOf(second),[2,2]);
+  await override(audio.first(),1.25);
+  assert.deepEqual(await rateOf(first),[1.25,1.25]);
+  assert.deepEqual(await rateOf(second),[2,2]);
+  await pick(1.5);
+  assert.deepEqual(await rateOf(first),[1.25,1.25]);
+  assert.deepEqual(await rateOf(second),[1.5,1.5]);
+  await first.evaluate(m=>m.playbackRate=1.75);
+  await page.waitForFunction(()=>document.querySelector('.tile .fileSpeed')?.innerText==='1.75×');
+  await type('asset');await type('audio');
+  assert.deepEqual(await rateOf(first),[1.75,1.75]);
+  await override(audio.first(),'global');
+  assert.deepEqual(await rateOf(first),[1.5,1.5]);
+  await type('video');
+  await video.first().locator('.play-video').click();
+  const player=page.locator('#stage video');
+  assert.deepEqual(await rateOf(player),[1.5,1.5]);
+  await page.keyboard.press('Escape');
+  await override(video.first(),1);
+  await video.first().locator('.play-video').click();
+  assert.deepEqual(await rateOf(player),[1,1]);
+  await page.keyboard.press('Escape');
+  await override(video.first(),'global');
+  await type('all');await pick(1);
+  assert.deepEqual(await page.evaluate(async()=> (await window.api.state()).playback.overrides),[]);
+  console.log('PASS speed selector, native override, global & per-item playback, audio/video and four filters',name);
 }
 
 async function nestedNavigation(page) {
