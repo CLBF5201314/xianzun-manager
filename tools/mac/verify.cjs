@@ -8,6 +8,7 @@ const { execFileSync, spawn } = require('node:child_process');
 const { setTimeout: wait } = require('node:timers/promises');
 const pkg = require('../../package.json');
 const { artifact } = require('../../src/mac-updates.cjs');
+const { ffmpegArgs } = require('../../src/media-convert.cjs');
 const root = path.resolve(__dirname,'../..');
 const temp = fs.mkdtempSync(path.join(os.tmpdir(),'xz-dmg-'));
 const mount = path.join(temp,'mounted');
@@ -44,6 +45,11 @@ async function verify(){
   const wma=path.join(library,'片头 #1.wma');
   run(media,['-nostdin','-v','error','-f','lavfi','-i','anullsrc=r=16000:cl=mono','-t','1',file]);
   run(media,['-nostdin','-v','error','-f','lavfi','-i','anullsrc=r=44100:cl=stereo','-t','8','-c:a','wmav2',wma]);
+  const probe=path.join(temp,'decoder-probe.mp3');
+  run(media,ffmpegArgs(wma,'audio',probe));
+  assert.ok(fs.statSync(probe).size>150000,'packaged WMA decoder produced incomplete audio');
+  run(media,['-nostdin','-v','error','-ss','6','-i',probe,'-t','1','-abort_on','empty_output','-f','null','-']);
+  console.log('PASS packaged WMA decoder',process.arch);
   const records=run(path.join(res,'LibraryIndex'),[library,'png,wav,wma,mp4']);
   assert.match(records,/^d\t0\t-1\t\nf\t0\t/);
   assert.equal(run(path.join(res,'LibraryIndex'),['--network-volume',file]).trim(),'other');
@@ -56,7 +62,9 @@ async function verify(){
   }));
   // The temporary loopback debugging endpoint exists only in this isolated
   // build test. Normal installations have no debug switches or open ports.
-  const child=spawn(binary,['--user-data-dir='+profile,'--remote-debugging-port=0','--mute-audio'],{stdio:['ignore','ignore','pipe']});
+  const child=spawn(binary,['--user-data-dir='+profile,'--remote-debugging-port=0','--mute-audio',
+    '--disable-background-timer-throttling','--disable-renderer-backgrounding','--disable-backgrounding-occluded-windows'],
+    {stdio:['ignore','ignore','pipe']});
   let err='';
   child.stderr.on('data',b=>{err=(err+String(b)).slice(-2000)});
   let socket;
@@ -76,13 +84,16 @@ async function verify(){
     socket = new WebSocket(page.webSocketDebuggerUrl);
     await new Promise((resolve,reject)=>{socket.onopen=resolve;socket.onerror=reject});
     let id=0;
-    async function evaluate(expression){
+    async function evaluate(expression,step='UI'){
       const seq=++id;
       const response=new Promise((resolve,reject)=>{
-        const timeout=setTimeout(()=>reject(Error('renderer did not respond')),6000);
+        const timeout=setTimeout(()=>reject(Error('No renderer response: '+step+' #'+seq+' (exit '+child.exitCode+')')),20000);
         socket.onmessage=e=>{
           const v=JSON.parse(e.data);
-          if(v.id===seq){clearTimeout(timeout);resolve(v.result?.result?.value)}
+          if(v.id!==seq)return;
+          clearTimeout(timeout);
+          const failure=v.error?.message||v.result?.exceptionDetails?.exception?.description||v.result?.exceptionDetails?.text;
+          if(failure)reject(Error(step+': '+failure));else resolve(v.result?.result?.value);
         };
       });
       socket.send(JSON.stringify({id:seq,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true,userGesture:true}}));
@@ -95,19 +106,34 @@ async function verify(){
       await wait(200);
     }
     assert.deepEqual(info,{v:pkg.version,os:'darwin',media:1,tray:false,errors:false});
-    const wmaPlayback=await evaluate('('+async function(){
-      const tick=()=>new Promise(resolve=>setTimeout(resolve,60));
-      for(let n=0;n<25&&!document.querySelector('.tile audio');n++)await tick();
-      const player=document.querySelector('.tile audio');
-      if(!player||player.preload!=='none'||!player.src.includes('mode=compatible'))return false;
-      await player.play();
-      player.currentTime=3;
-      for(let n=0;n<35&&player.currentTime<=3.05;n++)await tick();
-      const ok=!player.paused&&!player.error&&player.duration>7.5&&player.duration<8.5&&player.currentTime>3.05;
-      player.pause();
-      return ok;
-    }.toString()+')()');
-    assert.equal(wmaPlayback,true,'packaged WMA playback and seek');
+    console.log('PASS packaged library ready',process.arch);
+    // Poll from the test process. A slow first decoder launch or a throttled
+    // renderer must not be confused with a failed play() or stalled media clock.
+    const player="document.querySelector('.tile audio')";
+    const mediaState=async()=>evaluate('('+(m=>m&&({
+      preload:m.preload,compatible:m.src.includes('mode=compatible'),paused:m.paused,
+      state:m.readyState,network:m.networkState,error:m.error?.message||window.wmaFailure,
+      time:m.currentTime,duration:m.duration,seeking:m.seeking,visible:document.visibilityState
+    })).toString()+')('+player+')','WMA state');
+    async function waitMedia(step,predicate){
+      const deadline=Date.now()+30000;
+      let state;
+      do{
+        state=await mediaState();
+        if(state?.error)break;
+        if(state&&predicate(state)){console.log('PASS',step,JSON.stringify(state));return state}
+        await wait(150);
+      }while(Date.now()<deadline);
+      throw Error(step+' failed: '+JSON.stringify(state));
+    }
+    await waitMedia('WMA card',s=>s.preload==='none'&&s.compatible);
+    await evaluate(player+'.play().catch(e=>{window.wmaFailure=e.message}); true','WMA play');
+    await waitMedia('WMA playback',s=>!s.paused&&s.time>0&&s.duration>7.5&&s.duration<8.5);
+    await evaluate(player+'.currentTime=3','WMA seek');
+    const resumed=await waitMedia('WMA seek and continue',s=>!s.paused&&!s.seeking&&s.time>3.05);
+    await evaluate(player+'.pause()','WMA pause');
+    const wmaPlayback=resumed.time>3.05&&(await mediaState()).paused;
+    assert.equal(wmaPlayback,true,'packaged WMA pause');
     const leftSidebar=await evaluate("window.api.state().then(s=>s.prefs.nav==='left'&&document.querySelector('#side').getBoundingClientRect().right<=document.querySelector('main').getBoundingClientRect().left+1)");
     assert.equal(leftSidebar,true,'upgrade from top bar to left sidebar');
     const skins=await evaluate('('+async function(){
