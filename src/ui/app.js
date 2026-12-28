@@ -385,6 +385,15 @@ api.onRemoval?.(({file,stage})=>{
  }
 });
 const nativeAudio=new Set(['mp3','mp4','m4a','aac','ogg','opus','flac','wav']);
+// These formats need the bundled decoder. Do not first read the original
+// into Chromium, especially over a share. Cards stay idle until play.
+const convertedAudio=new Set(['wma','ape','mac','ac3','eac3','dts','dtshd']);
+function playerSource(m,r,converted=false){
+ if(r.type==='audio'&&(converted||convertedAudio.has(r.ext))){
+  m.dataset.retry='1';return source(r,'compatible')
+ }
+ return source(r)
+}
 function attachPlayer(cover){
  const existing=qs('audio',cover);if(existing)return existing;
  const r=entry(cover);if(!r||r.type!=='audio'||removing.has(r.path))return;
@@ -399,10 +408,9 @@ function attachPlayer(cover){
   if(saved.time>0)m.addEventListener('loadedmetadata',()=>{
    if(m.isConnected&&m.paused&&m.currentTime===0&&saved.time<m.duration)m.currentTime=saved.time
   },{once:true});
-  if(saved.compatible)m.dataset.retry='1'
  }
  playback.bind(m,r);
- m.src=source(r,resume&&saved.compatible?'compatible':'original');
+ m.src=playerSource(m,r,resume&&saved.compatible);
  cover.append(m);return m
 }
 function releasePlayer(cover){
@@ -646,12 +654,32 @@ function silence(discard=false){
  const cover=old.closest('.audioCover');
  if(cover?.isConnected&&!cover.classList.contains('nearby'))releasePlayer(cover)
 }
+function preparing(host){
+ const hint=qs('.mediaHint',host);
+ if(hint){hint.hidden=false;hint.textContent='正在准备试听…'}
+}
+function retryAudio(m,r,host,hint){
+ const btn=document.createElement('button');
+ btn.className='audioRetry';btn.type='button';btn.textContent='试听失败 · 重试';
+ btn.title='检查共享连接后重试，或用系统应用打开原件';
+ btn.onclick=()=>{
+  if(!m.isConnected||removing.has(r.path))return;
+  preparing(host);
+  // Chromium may retain a failed media request for the current URL. Force
+  // a fresh protocol request without changing the converter's cache key.
+  m.src=source(r,'compatible')+'&retry='+Date.now();
+  m.load();m.play().catch(()=>{})
+ };
+ hint.replaceChildren(btn);hint.hidden=false
+}
 function compatible(m,r,host){
  if(!m.isConnected)return;
  const hint=qs('.mediaHint',host);
  if(!m.dataset.retry){
   m.dataset.retry='1';if(hint){hint.hidden=false;hint.textContent='正在生成兼容预览…'}
   m.src=source(r,'compatible');if(m.tagName!=='IMG'&&!playback.pausedByDrag(m))m.play().catch(()=>{})
+ }else if(m.tagName==='AUDIO'&&hint){
+  retryAudio(m,r,host,hint)
  }else{
   if(hint){hint.hidden=false;hint.textContent='无法预览，请用系统应用打开'}
   if(host.id==='stage')m.remove()
@@ -683,13 +711,18 @@ grid.addEventListener('pointerdown',e=>requestAudio(e.target.closest('audio')),t
 grid.addEventListener('keydown',e=>{if(e.key===' '||e.key==='Enter')requestAudio(e.target.closest('audio'))},true);
 grid.addEventListener('play',e=>{
  const m=e.target;if(m.tagName!=='AUDIO'||m.paused)return;
+ if(m.dataset.retry&&m.readyState<2)preparing(m.closest('.tile'));
  m.dataset.requested='1';if(activeAudio!==m)silence();activeAudio=m
 },true);
 grid.addEventListener('playing',e=>{
  const m=e.target,t=m.closest('.tile');if(!t||m.paused)return;
  qs('.mediaHint',t).hidden=true;t.classList.add('playing');api.file('played',entry(t).path)
 },true);
-grid.addEventListener('pause',e=>e.target.closest('.tile')?.classList.remove('playing'),true);
+grid.addEventListener('pause',e=>{
+ const t=e.target.closest('.tile');if(!t)return;
+ t.classList.remove('playing');
+ if(!e.target.error)qs('.mediaHint',t).hidden=true
+},true);
 grid.addEventListener('mouseover',e=>{
  const t=e.target.closest('.tile');if(!t||t.contains(e.relatedTarget))return;
  const r=entry(t);if(!r)return;current=r;
@@ -802,7 +835,9 @@ function preview(r){
   if(tag==='video')media.onloadedmetadata=()=>{if(media.isConnected&&media.videoWidth===0&&!media.dataset.retry)compatible(media,r,stage)};
   media.setAttribute('controlslist','nodownload');
  }
- media.src=source(r);icons(view)
+ media.src=playerSource(media,r);
+ if(media.dataset.retry)preparing(stage);
+ icons(view)
 }
 view.addEventListener('close',()=>{restoreToast();stopViewer();viewerItem=null;current=null});
 function next(step){if(visible.length)preview(visible[(Math.max(0,visible.indexOf(viewerItem))+step+visible.length)%visible.length])}
@@ -877,10 +912,10 @@ function settings(tab='appearance'){
    prefSelect('bg','预览背景',{auto:'跟随外观',black:'黑色',white:'白色',gray:'中灰色',green:'绿色'})+
    prefSelect('gif','GIF 自动播放',{0:'仅悬停播放',200:'小于 200 KB',2048:'小于 2 MB',10240:'小于 10 MB',102400:'小于 100 MB'})+
    prefSelect('audio','音频试听',{click:'点击播放',hover:'悬停播放'})+
-   '<div class="row prefLine"><span>预览缓存</span><button data-op="force">清除缩略图缓存</button></div>'+
+   '<div class="row prefLine"><span>预览缓存</span><button data-op="force">清除预览缓存</button></div>'+
    '<details><summary>素材调用与支持的文件格式</summary><p class="small">单击封面或文件名复制原件，也可拖出。点击「批量选择」跨目录勾选后，拖动任意已选卡片或上方计数。播放条和音量条可独立调节。</p>'+
    Object.entries(state.formats||{}).map(([k,exts])=>'<p class="small"><b>'+modes[k][0]+'</b>　'+esc(exts.join('、').toUpperCase())+'</p>').join('')+
-   '<p class="small">部分专业格式仅支持文件管理。预览失败时可以用系统应用打开。</p></details>';
+   '<p class="small">WMA 等音频首次试听时会在本机生成兼容预览，复制和拖出仍使用原件。部分专业格式或受保护的文件请用系统应用打开。</p></details>';
  }
  modal('偏好设置',nav+'<div class="prefPanel" data-panel="'+tab+'">'+body+'</div>',
   '<button data-op="keys">'+ic('keyboard')+'快捷键</button><span class="space"></span>'+

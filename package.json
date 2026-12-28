@@ -1,6 +1,6 @@
 {
   "name": "xianzun-manager",
-  "version": "1.2.6",
+  "version": "1.2.7",
   "private": true,
   "description": "仙尊管理器 · 本地图片、音频和视频素材库",
   "repository": "https://github.com/CLBF5201314/xianzun-manager.git",
@@ -13,6 +13,7 @@
     "test": "node --test test/*.test.cjs",
     "test:ui": "node tools/preview.cjs",
     "test:electron": "electron tools/electron-smoke.cjs",
+    "test:audio": "electron tools/audio-smoke.cjs",
     "audit:dist": "node tools/audit.cjs",
     "dist": "electron-builder --win nsis --x64 --publish never",
     "pack": "electron-builder --win --dir --x64 --publish never",

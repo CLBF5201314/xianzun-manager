@@ -11,7 +11,9 @@ const yaml = require('js-yaml');
 const { notices } = require('./media-notices.cjs');
 const pkg = require('../package.json');
 const root = path.resolve(__dirname, '..');
-const release = path.resolve(root, pkg.build.directories.output);
+const release = path.resolve(root, pkg.build.directories.output, process.argv[2] || '.');
+assert.ok(release === path.resolve(root, pkg.build.directories.output) ||
+  path.dirname(release) === path.resolve(root, pkg.build.directories.output), '请使用 release 下的构建目录');
 const unpacked = path.join(release, 'win-unpacked');
 const resources = path.join(unpacked, 'resources');
 const archive = path.join(resources, 'app.asar');

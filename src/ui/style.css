@@ -92,6 +92,11 @@ dialog{border:1px solid var(--line);border-radius:18px;box-shadow:0 22px 70px #0
 .viewerDrag svg{width:15px;height:15px;pointer-events:none}
 .audioCover audio,#stage video,#stage audio,.pick{ -webkit-user-drag:none }
 .cover .mediaHint{pointer-events:none}
+.mediaHint:has(.audioRetry){padding:0;background:none;z-index:2}
+.mediaHint .audioRetry{pointer-events:auto;background:#20263deb;color:#fff;min-height:28px;border-radius:8px;border:1px solid #ffffff3d;font-size:12px;padding:4px 10px}
+.mediaHint .audioRetry:hover{background:#313853}
+.mediaHint .audioRetry:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+.audioCover:has(.mediaHint:not([hidden])) .soundIcon{visibility:hidden}
 .tileInfo .truncate{align-self:stretch;align-content:center}
 .tileInfo .truncate mark{pointer-events:none}
 .tile .pick{display:none}

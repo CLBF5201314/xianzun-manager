@@ -6,7 +6,7 @@ const os = require('node:os');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 const { createMedia } = require('../src/media.cjs');
-const { ffmpegArgs } = require('../src/media-convert.cjs');
+const { ffmpegArgs, sharedAudioPath, createConverter } = require('../src/media-convert.cjs');
 const { ALL_EXTENSIONS, MIME_BY_EXT, classify } = require('../src/formats.cjs');
 const { execFileSync } = require('node:child_process');
 const { gzipSync } = require('node:zlib');
@@ -233,3 +233,107 @@ test('offline FFmpeg generates PNG, MP3 and H264 previews with stable range cach
   assert.deepEqual(await fs.readdir(cacheDir), []);
   assert.equal((await body(clip, 'original', 'video/x-msvideo')).toString('ascii', 0, 4), 'RIFF');
 });
+
+test('shared audio accepts ordinary UNC files only and never passes their names to the decoder', async () => {
+  const file = '\\\\server\\music library\\片段 #1.WMA';
+  for (const good of [file, '//server/music/file.ape', '\\\\127.0.0.1\\share\\a.ac3']) {
+    assert.equal(sharedAudioPath(good), true);
+  }
+  for (const invalid of ['C:\\track.wma', 'https://server/music/a.wma', '//server/a.wma', '//server/share/a.mov',
+    '//?/UNC/server/share/a.wma', '//./device/a.wma', '//server/PIPE/file.wma', '//server/Mailslot/a.wma',
+    '//server@80/path/a.wma', '//server/share/../a.wma', '//server/share/b:a.wma', '//server/share/a\0.wma',
+    '///server/share/a.wma', '//server/share/./a.wma', '//server/share//a.wma', null]) {
+    assert.equal(sharedAudioPath(invalid), false, String(invalid));
+  }
+  const args = ffmpegArgs(file, 'audio', 'out.part', true);
+  assert.equal(args[args.indexOf('-protocol_whitelist') + 1], 'fd');
+  assert.equal(args[args.indexOf('-i') + 1], 'fd:');
+  assert.ok(!args.includes(file));
+  const local = path.resolve('unused');
+  const remote = '\\\\server\\share\\unused';
+  for (const [cacheDir, ffmpegPath, kind] of [[remote,local,'audio'],[local,remote,'audio'],[local,local,'video']]) {
+    const c = createConverter({ cacheDir, ffmpegPath });
+    // No stat object: rejected before any cache lookup or I/O.
+    assert.equal(await c.convert(file,kind),null);
+    c.dispose();
+  }
+});
+
+function makeAudio(file, codec, length = '1.2') {
+  execFileSync(binary, ['-nostdin', '-v', 'error', '-f', 'lavfi', '-i', 'anullsrc=r=48000:cl=stereo',
+    '-t', length, '-c:a', codec, '-strict', '-2', '-y', file], { windowsHide:true, timeout:15000 });
+}
+
+test('WMA v1/v2, AC-3, E-AC-3 and DTS previews decode, seek, reuse and invalidate without editing the original',
+  {skip: !binary}, async t => {
+    const {root,cacheDir} = await setup(t);
+    const media = createMedia({cacheDir,ffmpegPath:binary});
+    t.after(()=>media.dispose());
+    const get = (file,range,method) => media.handle(file,'compatible',request(range,method));
+    for (const [ext,codec] of [['WMA','wmav1'],['wma','wmav2'],['ac3','ac3'],['eac3','eac3'],['dts','dca']]) {
+      const file = path.join(root,'测试 # ' + codec + '.' + ext);
+      makeAudio(file,codec);
+      const original = await fs.readFile(file);
+      const [full,range,head] = await Promise.all([get(file),get(file,'bytes=4-61'),get(file,null,'HEAD')]);
+      assert.equal(full.status,200,codec);
+      const preview = Buffer.from(await full.arrayBuffer());
+      assert.equal(full.headers.get('content-type'),'audio/mpeg');
+      assert.equal(range.status,206);
+      assert.deepEqual(Buffer.from(await range.arrayBuffer()),preview.subarray(4,62));
+      assert.equal(head.status,200);
+      assert.equal(head.headers.get('content-length'),String(preview.length));
+      assert.equal(head.body,null);
+      const pcm = execFileSync(binary,['-v','error','-i','pipe:0','-f','s16le','-ac','1','-ar','8000','pipe:1'],
+        {input:preview,windowsHide:true,timeout:10000});
+      assert.ok(pcm.length > 15000,codec + ' playable output');
+      assert.deepEqual(await fs.readFile(file),original);
+      assert.equal((await get(file,'bytes='+preview.length+'-')).status,416);
+    }
+    const files = await fs.readdir(cacheDir);
+    assert.equal(files.length,5);
+    assert.ok(files.every(name=>name.endsWith('.mp3')));
+    const file = path.join(root,'测试 # wmav2.wma');
+    const before = (await get(file,null,'HEAD')).headers.get('content-length');
+    makeAudio(file,'wmav2','2.5');
+    assert.ok(Number((await get(file,null,'HEAD')).headers.get('content-length')) > Number(before));
+    assert.equal(await media.clear(),6);
+    await fs.writeFile(file,'#EXTM3U\n#EXTINF:2,\nnot-a-stream\n');
+    assert.equal((await get(file)).status,415);
+    assert.deepEqual(await fs.readdir(cacheDir),[]);
+    makeAudio(file,'wmav2');
+    assert.equal((await get(file,null,'HEAD')).status,200);
+  });
+
+// Opt in only on a Windows machine that already has a working loopback share.
+// The test reads its own generated file. It never configures SMB or writes via UNC.
+test('Windows SMB loopback plays WMA through a read-only descriptor and releases the file',
+  {skip:process.platform !== 'win32' || process.env.XZ_TEST_SMB !== '1' || !binary}, async t => {
+    const {root,cacheDir} = await setup(t);
+    const file = path.join(root,'共享 测试#1.wma');
+    assert.match(file,/^[A-Za-z]:\\/);
+    makeAudio(file,'wmav2');
+    const remote = '\\\\localhost\\' + file[0] + '$' + file.slice(2);
+    const original = await fs.readFile(file);
+    assert.deepEqual(await fs.readFile(remote),original);
+    const media = createMedia({cacheDir,ffmpegPath:binary});
+    t.after(()=>media.dispose());
+    const get = () => media.handle(remote,'compatible',request('bytes=0-63'));
+    const replies = await Promise.all(Array.from({length:6},get));
+    for (const reply of replies) {
+      assert.equal(reply.status,206);
+      assert.equal(Buffer.from(await reply.arrayBuffer()).toString('ascii',0,3),'ID3');
+    }
+    const [name] = await fs.readdir(cacheDir);
+    const cached = path.join(cacheDir,name);
+    const first = await fs.stat(cached);
+    await media.suspend(remote);
+    assert.equal((await get()).status,409);
+    media.resume(remote);
+    await (await get()).arrayBuffer();
+    assert.equal((await fs.stat(cached)).mtimeMs,first.mtimeMs);
+    assert.deepEqual(await fs.readdir(cacheDir),[name]);
+    assert.deepEqual(await fs.readFile(file),original);
+    await fs.rename(file,path.join(root,'released.wma'));
+    assert.equal((await get()).status,404);
+    assert.equal(await media.clear(),1);
+  });

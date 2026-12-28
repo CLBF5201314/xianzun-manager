@@ -85,6 +85,10 @@ Mac 上将 Ctrl 换成 ⌘，Alt 换成 ⌥。刷新还可使用 ⌘ + R。
 
 ## 数据和兼容性
 
+**试听 WMA**　点击卡片上的播放键，或将鼠标移到卡片上按空格。Windows 共享文件夹可直接使用，无需先把文件复制到本机。首次试听时会显示「正在准备试听」，音频较长或网络较慢时需要多等一会儿。再次试听会优先使用本机缓存。拖出和复制得到的仍是原来的 WMA。
+
+如果共享连接中断，恢复连接后点卡片上的「重试」。要释放本机缓存空间，可在「偏好设置 → 外观与预览」中点「清除预览缓存」。受保护、损坏或超出预览限制的音频可能无法试听，可从卡片菜单选择「用系统应用打开」。
+
 配置和缓存保存在本机的应用数据目录。Windows 配置文件通常位于 `%APPDATA%\xianzun-manager\library.json`，Mac 位于用户的 `~/Library/Application Support/` 下。建议退出后备份 `library.json`，素材原件需另外备份。部分 RAW、受保护音频及专业编码可能需要外部软件打开。程序使用独立 FFmpeg 进程生成兼容预览，拖出和复制始终使用原文件。
 
 ## 开发和验证
@@ -96,6 +100,7 @@ npm.cmd ci
 npm.cmd run build:helper
 npm.cmd test
 npm.cmd run test:electron
+npm.cmd run test:audio
 npm.cmd start
 ```
 

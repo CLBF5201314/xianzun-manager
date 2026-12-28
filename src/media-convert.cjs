@@ -33,17 +33,26 @@ const staging = /^rm-preview-v2-[a-f0-9]{64}\.(?:png|mp3|mp4)\.[a-f0-9-]{36}\.pa
 const local = filename => typeof filename === 'string' && path.isAbsolute(filename) &&
   !/^[\\/]{2}/.test(filename) && !filename.includes('\0');
 
-function ffmpegArgs(file, kind, out) {
+// Only indexed, regular audio files on a normal Windows share may enter
+// the read-only descriptor path. Device paths and alternate streams are not files.
+function sharedAudioPath(file) {
+  if (typeof file !== 'string' || !/^[\\/]{2}/.test(file) || classify(file) !== 'audio') return false;
+  const parts = file.slice(2).split(/[\\/]/);
+  return parts.length >= 3 && !parts[0].includes('@') && !/^(pipe|mailslot)$/i.test(parts[1]) &&
+    parts.every(part => part && !/[\x00-\x1f:*?"<>|]|[ .]$/.test(part));
+}
+
+function ffmpegArgs(file, kind, out, descriptor = false) {
   const clipboard = kind === 'clipboard';
   const image = kind === 'thumb' || kind === 'image' || clipboard;
   const args = [
     '-hide_banner', '-nostdin', '-loglevel', 'error', '-n', '-max_alloc', '268435456',
     '-filter_threads', '1', '-threads', '2', '-max_pixels', clipboard ? String(clipboardPixels) : '80000000',
-    '-protocol_whitelist', 'file', '-format_whitelist', demuxers,
+    '-protocol_whitelist', descriptor ? 'fd' : 'file', '-format_whitelist', demuxers,
     '-probesize', '8388608', '-analyzeduration', '6000000',
   ];
   if (extOf(file) === 'tga') args.push('-f', 'image2pipe', '-c:v', 'targa');
-  args.push('-i', file, '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', '-threads', '2');
+  args.push('-i', descriptor ? 'fd:' : file, '-map_metadata', '-1', '-map_chapters', '-1', '-sn', '-dn', '-threads', '2');
   if (image) {
     const [w, h] = kind === 'thumb' ? [544, 336] : [4096, 4096];
     const filter = "scale=w='min(" + w + ",iw)':h='min(" + h + ",ih)':force_original_aspect_ratio=decrease";
@@ -52,7 +61,7 @@ function ffmpegArgs(file, kind, out) {
     args.push('-c:v', 'png',
       '-compression_level', '3', '-pix_fmt', 'rgba', '-f', 'image2pipe');
   } else if (kind === 'audio') {
-    args.push('-map', '0:a:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '192k',
+    args.push('-abort_on', 'empty_output', '-map', '0:a:0', '-vn', '-c:a', 'libmp3lame', '-b:a', '192k',
       '-ac', '2', '-ar', '48000', '-f', 'mp3');
   } else {
     args.push('-map', '0:V:0', '-map', '0:a:0?', '-c:v', 'libx264', '-preset', 'veryfast',
@@ -66,7 +75,7 @@ function ffmpegArgs(file, kind, out) {
 function createConverter({ cacheDir, ffmpegPath }) {
   const queue = [], shared = new Map(), children = new Set(), failures = new Map();
   let running = 0, generation = 0, stopped = false, lastPrune = 0;
-  function run(args, timeout, job) {
+  function run(args, timeout, job, input) {
     return new Promise(resolve => {
       // Never inherit FFREPORT or any proxy/codec environment from a parent shell.
       const env = {};
@@ -74,7 +83,8 @@ function createConverter({ cacheDir, ffmpegPath }) {
         if (process.env[name]) env[name] = process.env[name];
       }
       const child = spawn(ffmpegPath, args, {
-        windowsHide: true, shell: false, stdio: 'ignore', cwd: cacheDir, env,
+        windowsHide: true, shell: false, cwd: cacheDir, env,
+        stdio: input ? [input.fd, 'ignore', 'ignore'] : 'ignore',
       });
       children.add(child);
       if (job) job.child = child;
@@ -149,6 +159,10 @@ function createConverter({ cacheDir, ffmpegPath }) {
     }
     return removed;
   }
+  function sameFile(a, b) {
+    return a.isFile() && a.size === b.size && a.mtimeMs === b.mtimeMs && a.ctimeMs === b.ctimeMs &&
+      (!b.ino || (a.ino === b.ino && a.dev === b.dev));
+  }
   async function work(file, kind, target, info, epoch, active, job) {
     if (generation !== epoch || !active()) return null;
     const opts = options[kind];
@@ -159,13 +173,23 @@ function createConverter({ cacheDir, ffmpegPath }) {
     const temp = target + '.' + randomUUID() + '.part';
     try {
       if (generation !== epoch || !active()) return null;
-      const success = await run(ffmpegArgs(file, kind, temp), opts.timeout, job);
+      let input, success;
+      try {
+        if (job.sharedAudio) {
+          // Pass an already open, seekable file, never a server path or a URL.
+          // FFmpeg only sees fd: on stdin. Its output stays in the local cache.
+          input = await fs.open(file, 'r');
+          if (!sameFile(await input.stat(), info) || generation !== epoch || !active()) return null;
+        }
+        success = await run(ffmpegArgs(file, kind, temp, !!input), opts.timeout, job, input);
+      } finally {
+        await input?.close();
+      }
       if (!success || generation !== epoch || stopped || job.cancelled) return null;
       const result = await fs.lstat(temp);
       if (!result.isFile() || !result.size || result.size >= opts.limit) return null;
       const current = await fs.lstat(file);
-      if (!current.isFile() || current.mtimeMs !== info.mtimeMs ||
-          current.ctimeMs !== info.ctimeMs || current.size !== info.size || generation !== epoch) return null;
+      if (!sameFile(current, info) || generation !== epoch || job.cancelled) return null;
       await fs.rename(temp, target);
       if (generation !== epoch) {
         await fs.unlink(target).catch(() => {});
@@ -185,7 +209,8 @@ function createConverter({ cacheDir, ffmpegPath }) {
     }
   }
   function convert(file, kind, stat, signal) {
-    if (stopped || !local(ffmpegPath) || !local(file) || !local(cacheDir) ||
+    const sharedAudio = process.platform === 'win32' && kind === 'audio' && sharedAudioPath(file);
+    if (stopped || !local(ffmpegPath) || (!local(file) && !sharedAudio) || !local(cacheDir) ||
         !Object.hasOwn(options, kind) || signal?.aborted) return Promise.resolve(null);
     const key = createHash('sha256').update(JSON.stringify([
       file, stat.size, stat.mtimeMs, stat.ctimeMs, kind,
@@ -201,10 +226,11 @@ function createConverter({ cacheDir, ffmpegPath }) {
     let finish;
     const promise = new Promise(resolve => { finish = resolve; });
     const job = {
-      file, signals, promise, work: () => work(file, kind, target, stat, epoch, active, job),
+      file, signals, promise, sharedAudio, work: () => work(file, kind, target, stat, epoch, active, job),
       finish: result => {
         shared.delete(key);
-        if (!result && epoch === generation && active()) {
+        // An explicit audio retry should work immediately after a share reconnects.
+        if (!result && kind !== 'audio' && epoch === generation && active()) {
           if (failures.size > 512) failures.delete(failures.keys().next().value);
           failures.set(key, Date.now() + 30000);
         }
@@ -241,4 +267,4 @@ function createConverter({ cacheDir, ffmpegPath }) {
   return { convert, clear, dispose, clipboardPng, cancelFile };
 }
 
-module.exports = { createConverter, ffmpegArgs };
+module.exports = { createConverter, ffmpegArgs, sharedAudioPath };

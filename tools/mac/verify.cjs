@@ -40,9 +40,11 @@ async function verify(){
   const ffmpeg=run(media,['-version']).split('\n')[0];
   const library=path.join(temp,'测试目录');
   fs.mkdirSync(library);
-  const file=path.join(library,'片头.wav');
+  const file=path.join(temp,'片头.wav');
+  const wma=path.join(library,'片头 #1.wma');
   run(media,['-nostdin','-v','error','-f','lavfi','-i','anullsrc=r=16000:cl=mono','-t','1',file]);
-  const records=run(path.join(res,'LibraryIndex'),[library,'png,wav,mp4']);
+  run(media,['-nostdin','-v','error','-f','lavfi','-i','anullsrc=r=44100:cl=stereo','-t','8','-c:a','wmav2',wma]);
+  const records=run(path.join(res,'LibraryIndex'),[library,'png,wav,wma,mp4']);
   assert.match(records,/^d\t0\t-1\t\nf\t0\t/);
   assert.equal(run(path.join(res,'LibraryIndex'),['--network-volume',file]).trim(),'other');
   assert.equal(execFileSync(path.join(res,'ClipboardBridge'),['--fixture-batch'],
@@ -83,7 +85,7 @@ async function verify(){
           if(v.id===seq){clearTimeout(timeout);resolve(v.result?.result?.value)}
         };
       });
-      socket.send(JSON.stringify({id:seq,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true}}));
+      socket.send(JSON.stringify({id:seq,method:'Runtime.evaluate',params:{expression,awaitPromise:true,returnByValue:true,userGesture:true}}));
       return response;
     }
     let info;
@@ -93,6 +95,19 @@ async function verify(){
       await wait(200);
     }
     assert.deepEqual(info,{v:pkg.version,os:'darwin',media:1,tray:false,errors:false});
+    const wmaPlayback=await evaluate('('+async function(){
+      const tick=()=>new Promise(resolve=>setTimeout(resolve,60));
+      for(let n=0;n<25&&!document.querySelector('.tile audio');n++)await tick();
+      const player=document.querySelector('.tile audio');
+      if(!player||player.preload!=='none'||!player.src.includes('mode=compatible'))return false;
+      await player.play();
+      player.currentTime=3;
+      for(let n=0;n<35&&player.currentTime<=3.05;n++)await tick();
+      const ok=!player.paused&&!player.error&&player.duration>7.5&&player.duration<8.5&&player.currentTime>3.05;
+      player.pause();
+      return ok;
+    }.toString()+')()');
+    assert.equal(wmaPlayback,true,'packaged WMA playback and seek');
     const leftSidebar=await evaluate("window.api.state().then(s=>s.prefs.nav==='left'&&document.querySelector('#side').getBoundingClientRect().right<=document.querySelector('main').getBoundingClientRect().left+1)");
     assert.equal(leftSidebar,true,'upgrade from top bar to left sidebar');
     const skins=await evaluate('('+async function(){
@@ -177,7 +192,7 @@ async function verify(){
     }.toString()+')()');
     assert.deepEqual(speed,{rate:1.5,media:1.5,closed:true});
     console.log(JSON.stringify({verified:true,arch:process.arch,version:pkg.version,
-      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,packagedWatch:true,leftSidebar,skins,about,positions,speed,folders}));
+      minimum:setting('LSMinimumSystemVersion'),ffmpeg,realLaunch:true,wmaPlayback,packagedWatch:true,leftSidebar,skins,about,positions,speed,folders}));
   }finally{
     socket?.close();
     if(child.exitCode===null)child.kill('SIGTERM');

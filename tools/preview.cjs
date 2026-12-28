@@ -19,7 +19,7 @@ const { chromium } = require(process.env.PREVIEW_PLAYWRIGHT || 'playwright');
 const executablePath = process.env.PREVIEW_CHROME || 'C:/Program Files/Google/Chrome/Application/chrome.exe';
 const base = path.resolve(__dirname, '..');
 const ui = path.join(base, 'src', 'ui');
-const output = path.join(base, 'qa-output');
+const output = path.join(base, 'qa-output', process.env.XZ_VERSIONED_QA === '1' ? version : '');
 const fixtures = path.join(output, 'fixtures');
 const cacheDir = path.join(fixtures, 'cache');
 const origin = 'http://127.0.0.1:48726'; // Playwright intercepts all URLs. No server.
